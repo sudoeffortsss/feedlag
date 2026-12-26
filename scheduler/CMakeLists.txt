@@ -16,6 +16,7 @@ if(CHECKER)
   add_link_options(-fsanitize=${CHECKER})
 endif()
 
+find_package(Threads REQUIRED)
 find_package(absl REQUIRED CONFIG)
 
 # Our own warnings, on our own code only.
@@ -23,9 +24,9 @@ add_library(strict INTERFACE)
 target_compile_options(strict INTERFACE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror)
 
 # Everything there is so far. No network yet.
-add_library(core src/change.cc src/table.cc src/journal.cc)
+add_library(core src/change.cc src/table.cc src/journal.cc src/loop.cc)
 target_include_directories(core PUBLIC src)
-target_link_libraries(core PUBLIC absl::btree absl::flat_hash_set absl::hash
+target_link_libraries(core PUBLIC absl::btree absl::flat_hash_set absl::hash Threads::Threads
                            PRIVATE absl::crc32c strict)
 
 # Always this exact copy, never one that happens to be installed on the machine.
@@ -49,3 +50,4 @@ endfunction()
 
 add_checks(table_test core)
 add_checks(journal_test core)
+add_checks(loop_test core)
