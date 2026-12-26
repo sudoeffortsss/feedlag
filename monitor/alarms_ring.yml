@@ -1,0 +1,146 @@
+# What the alarms do with made-up numbers. promtool test rules monitor/alarms_ring.yml
+#
+# "0+15x20" is 0, 15, 30 and so on, one value every 15 seconds. The clock of a test starts at zero.
+rule_files: [alarms.yml]
+evaluation_interval: 15s
+tests:
+  - name: a normal day, nothing rings
+    interval: 1m
+    input_series:
+      # A few updates are always a little late: we may only ask npm so many times a second.
+      - {series: 'feedlag_overdue_seconds{program="status"}', values: "0 14 0 95 110 3 _x2 0x1500"}
+      - {series: 'feedlag_feed_read_time_seconds{program="status"}', values: "0+60x1510"}
+      - {series: 'feedlag_lost{program="status"}', values: "0x1510"}
+      - {series: 'feedlag_last_check_time_seconds{program="status"}', values: "0x360 21600x1150"}
+      - {series: 'feedlag_crashes_total{pod="worker-1"}', values: "0x300 2x1210"}
+      - {series: 'feedlag_updates_settled_total{pod="worker-1",state="parked"}', values: "0x200 9x1310"}
+      - {series: 'feedlag_npm_requests_total{pod="worker-1",what="document"}', values: "0+90x1510"}
+    promql_expr_test:
+      - {expr: 'count(ALERTS{alertstate="firing"}) or vector(0)', eval_time: 5m, exp_samples: [{value: 0, labels: "{}"}]}
+      - {expr: 'count(ALERTS{alertstate="firing"}) or vector(0)', eval_time: 6h, exp_samples: [{value: 0, labels: "{}"}]}
+      - {expr: 'count(ALERTS{alertstate="firing"}) or vector(0)', eval_time: 25h, exp_samples: [{value: 0, labels: "{}"}]}
+
+  - name: every worker dies at minute ten, and the updates keep coming
+    interval: 1m
+    input_series:
+      - {series: 'feedlag_overdue_seconds{program="status"}', values: "0x10 60+60x20"}
+      - {series: 'feedlag_feed_read_time_seconds{program="status"}', values: "0+60x30"}
+    alert_rule_test:
+      - {eval_time: 13m, alertname: UpdatesOverdue, exp_alerts: []}
+      - eval_time: 15m
+        alertname: UpdatesOverdue
+        exp_alerts:
+          - exp_annotations:
+              summary: An update was due 5m 0s ago and nobody looked at it.
+              look: Are the workers alive, and the queue? Is there more to do than we may ask npm for?
+
+  - name: the poller stops at minute ten
+    interval: 1m
+    input_series:
+      - {series: 'feedlag_overdue_seconds{program="status"}', values: "0x30"}
+      - {series: 'feedlag_feed_read_time_seconds{program="status"}', values: "0+60x10 600x20"}
+    alert_rule_test:
+      - {eval_time: 12m, alertname: FeedNotRead, exp_alerts: []}
+      - eval_time: 15m
+        alertname: FeedNotRead
+        exp_alerts:
+          - exp_annotations:
+              summary: Our place in the feed has not moved for 5m 0s.
+              look: The log of the poller says whether npm is down or the poller stopped on purpose.
+
+  - name: the status program dies at minute ten
+    interval: 1m
+    input_series:
+      - {series: 'feedlag_overdue_seconds{program="status"}', values: "0x10 stale"}
+    alert_rule_test:
+      - {eval_time: 12m, alertname: NobodyIsLooking, exp_alerts: []}
+      - eval_time: 15m
+        alertname: NobodyIsLooking
+        exp_alerts:
+          - exp_annotations:
+              summary: The status program is gone, so the two alarms above cannot ring.
+
+  - name: the database is away from minute ten on
+    interval: 1m
+    input_series:
+      - {series: 'feedlag_overdue_seconds{program="status"}', values: "0x30"}
+      - {series: 'feedlag_crashes_total{pod="worker-1"}', values: "0x10 30+60x20"}
+      - {series: 'feedlag_crashes_total{pod="worker-2"}', values: "0x10 30+60x20"}
+    alert_rule_test:
+      - {eval_time: 10m, alertname: WorkersFail, exp_alerts: []}
+      - eval_time: 15m
+        alertname: WorkersFail
+        exp_alerts:
+          - exp_annotations:
+              summary: Workers give up on 1.8 updates a second.
+              look: The database, or a mistake of ours. The updates are safe, they are tried again.
+
+  - name: the comparison finds a loss, and later nobody compares any more
+    interval: 1m
+    input_series:
+      - {series: 'feedlag_overdue_seconds{program="status"}', values: "0x3000"}
+      - {series: 'feedlag_lost{program="status"}', values: "0x60 3x1440 0x1500"}
+      - {series: 'feedlag_last_check_time_seconds{program="status"}', values: "0x60 3600x1440 90000x1500"}
+    alert_rule_test:
+      - {eval_time: 59m, alertname: UpdatesLost, exp_alerts: []}
+      - eval_time: 62m
+        alertname: UpdatesLost
+        exp_alerts:
+          - exp_annotations:
+              summary: The last comparison with npm could not account for 3 updates.
+              look: feedlag check prints which ones.
+      - {eval_time: 1550m, alertname: UpdatesLost, exp_alerts: []}
+      - {eval_time: 1440m, alertname: NotCompared, exp_alerts: []}
+      - {eval_time: 3000m, alertname: NotCompared, exp_alerts: []}
+
+  - name: nobody compares for more than a day
+    interval: 1m
+    input_series:
+      - {series: 'feedlag_last_check_time_seconds{program="status"}', values: "60x1700"}
+    alert_rule_test:
+      - {eval_time: 26h, alertname: NotCompared, exp_alerts: []}
+      - eval_time: 27h
+        alertname: NotCompared
+        exp_alerts:
+          - exp_annotations:
+              summary: Nobody has compared our records with npm for 1d 2h 59m 0s.
+
+  - name: npm changes the format of the feed
+    interval: 1m
+    input_series:
+      - {series: 'feedlag_feed_lines_unreadable_total{pod="poller-1"}', values: "0x10 4x100"}
+    alert_rule_test:
+      - {eval_time: 10m, alertname: FeedLinesUnreadable, exp_alerts: []}
+      - eval_time: 12m
+        alertname: FeedLinesUnreadable
+        exp_alerts:
+          - exp_annotations:
+              summary: npm sent lines that make no sense to us. They were left out.
+              look: The log of the poller has the lines. npm may have changed the format.
+      - {eval_time: 80m, alertname: FeedLinesUnreadable, exp_alerts: []}
+
+  - name: npm stops handing out what it announces
+    interval: 1m
+    input_series:
+      - {series: 'feedlag_updates_settled_total{pod="worker-1",state="parked"}', values: "0x10 0+1x100"}
+      - {series: 'feedlag_updates_settled_total{pod="worker-1",state="recorded"}', values: "0+90x110"}
+    alert_rule_test:
+      - {eval_time: 25m, alertname: ManySetAside, exp_alerts: []}
+      - eval_time: 70m
+        alertname: ManySetAside
+        exp_alerts:
+          - exp_annotations:
+              summary: 59 updates were set aside in an hour. A few a day are normal.
+              look: feedlag parked says why.
+
+  - name: we ask npm twice a second, all day
+    interval: 1m
+    input_series:
+      - {series: 'feedlag_npm_requests_total{pod="worker-1",what="document"}', values: "0+120x3000"}
+    alert_rule_test:
+      - {eval_time: 12h, alertname: TooManyRequests, exp_alerts: []}
+      - eval_time: 26h
+        alertname: TooManyRequests
+        exp_alerts:
+          - exp_annotations:
+              summary: At this pace we ask npm 5.184M times a month. It draws the line at 5 million.

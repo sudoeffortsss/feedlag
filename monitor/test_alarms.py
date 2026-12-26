@@ -1,6 +1,8 @@
 """An alarm on a number that no program reports would never ring, and nobody would notice."""
 
 import re
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +12,8 @@ from prometheus_client import REGISTRY
 
 from feedlag import metrics
 
-[GROUP] = yaml.safe_load((Path(__file__).parent / "alarms.yml").read_text())["groups"]
+HERE = Path(__file__).parent
+[GROUP] = yaml.safe_load((HERE / "alarms.yml").read_text())["groups"]
 ALARMS: list[dict[str, Any]] = GROUP["rules"]
 SECONDS = {"s": 1, "m": 60, "h": 3600}
 
@@ -46,3 +49,14 @@ def test_the_ones_a_release_waits_for_ring_within_five_minutes(name: str) -> Non
     limit = int(number[1]) if number and "seconds" in alarm["expr"] else 0
     hold = int(alarm["for"][:-1]) * SECONDS[alarm["for"][-1]]
     assert limit + hold + 60 + 30 <= 300
+
+
+@pytest.mark.skipif(shutil.which("promtool") is None, reason="promtool comes with Prometheus")
+def test_each_alarm_rings_when_it_should_and_not_before() -> None:
+    """Prometheus itself plays made-up numbers through the rules, see alarms_ring.yml."""
+    ran = subprocess.run(
+        ["promtool", "test", "rules", "alarms_ring.yml"], cwd=HERE, capture_output=True, text=True
+    )
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    tested = set(re.findall(r"alertname: (\w+)", (HERE / "alarms_ring.yml").read_text()))
+    assert tested == {a["alert"] for a in ALARMS}
