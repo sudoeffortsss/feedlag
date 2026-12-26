@@ -10,6 +10,7 @@ extern "C" const char* __tsan_default_options();
 const char* __tsan_default_suppressions() {
   return "race_top:^grpc::\n"
          "race_top:^std::*<grpc::\n"
+         "race_top:^std::*<void (bool)\n"  // gRPC's callbacks, as they are called on Linux
          "race_top:google::protobuf::\n"
          "race_top:^feedlag::scheduler::v1::\n";
 }
@@ -25,6 +26,10 @@ const char* __tsan_default_options() {
 #ifdef __APPLE__
   return "halt_on_error=1 external_symbolizer_path=''";
 #else
-  return "halt_on_error=1";
+  // On a Mac the checker does the first of these by itself. gRPC takes memory on one thread and
+  // frees it on another, under locks that the checker cannot see. The second one makes it say the
+  // name of the whole function, which is what the lines above are written for, and not the name of
+  // a smaller one that was built into it.
+  return "halt_on_error=1 ignore_interceptors_accesses=1 symbolize_inline_frames=0";
 #endif
 }
