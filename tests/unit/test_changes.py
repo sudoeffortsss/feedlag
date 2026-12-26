@@ -111,6 +111,23 @@ def test_taken_down_without_a_document_looks_the_same() -> None:
     assert changes.merge(old, gone, [])["versions"] == old["versions"]
 
 
+def test_taken_down_twice_counts_as_once() -> None:
+    """Two 404s cannot say which deletion they belong to, so either order must end the same."""
+    old, first, second = rec(3, BASE), taken_down("p", 4, T0 + 9), taken_down("p", 6, T0 + 30)
+
+    def after(*steps: Record) -> Record:
+        held = old
+        for new in steps:
+            named = changes.compare(held, new, watching_since=T0, now=new["modified"])
+            held = changes.merge(held, new, named)
+        return held
+
+    in_order = after(first, second)
+    assert in_order == after(second)
+    [only] = in_order["changes"]
+    assert (only["from_rev"], only["to_rev"], in_order["changed_at"]) == (3, 6, T0 + 30)
+
+
 def test_changes_pile_up_but_not_without_end() -> None:
     old = rec(1, BASE)
     for rev in range(2, 40):

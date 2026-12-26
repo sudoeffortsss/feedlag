@@ -1,15 +1,19 @@
 """Random traffic through the whole pipeline, and both books at the end."""
 
 import random
+from dataclasses import replace
 from itertools import pairwise
 
+import orjson
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from feedlag import books
 from feedlag.adapters.memory import JumpClock
 from feedlag.core.people import People
 from feedlag.onebox import OneBox
-from feedlag.ports import State
+from feedlag.ports import Position, State
 from tests.fakes.npm import DAY, FakeNpm, document, manifest, unpublished
 
 START = 1_800_000_000.0
@@ -96,3 +100,25 @@ def test_every_change_joins_up_with_the_one_before(seed: int) -> None:
         steps = sorted({(c["from_rev"], c["to_rev"]) for c in record["changes"]})
         assert all(a < b for a, b in steps)
         assert all(first[1] <= second[0] for first, second in pairwise(steps))
+
+
+@settings(max_examples=60, deadline=None)
+@given(seed=st.integers(0, 10_000), order=st.randoms(use_true_random=False))
+def test_shuffled_and_three_times_over_ends_the_same(seed: int, order: random.Random) -> None:
+    """Every message three times, in any order, in two rounds. The records must come out equal."""
+    npm = busy_afternoon(JumpClock(START), seed, packages=12, events=50, on_time=True)
+    lines = [(t, replace(u, seen_at=round(t, 3))) for t, u in npm.lines]
+    results = []
+    for shuffled in (False, True):
+        box = OneBox(npm, JumpClock(START), PEOPLE)
+        box.ledger.position = Position(1_000, START)
+        for moment in (START + 1800, START + 3600):
+            box.npm = replace(npm, clock=JumpClock(moment))  # npm stands still during a round
+            due = [u for t, u in lines if t <= moment]
+            if shuffled:
+                due = due * 3
+                order.shuffle(due)
+            box.queue.put(due, 0)
+            box.run(0)
+        results.append(orjson.dumps(box.records.packages, option=orjson.OPT_SORT_KEYS))
+    assert results[0] == results[1]

@@ -93,8 +93,14 @@ def merge(old: Record | None, new: Record, found: list[Change], keep: int = 500)
     When a package is taken down, npm's document is empty. We keep the versions we knew, because
     that is the evidence this project exists to keep.
     """
-    merged: Record = {**new, "changes": [*(old["changes"] if old else []), *found][-keep:]}
-    merged["changed_at"] = found[-1]["at"] if found else (old["changed_at"] if old else 0)
+    earlier = list(old["changes"]) if old else []
+    if old and earlier and old["gone_at"] is not None and new["gone_at"] is not None:
+        # Taken down twice in a row. npm answers 404 to both, and a 404 does not say which of the
+        # two it belongs to. They count as one, named by the later line, so that the record does
+        # not depend on which of them was handled first.
+        earlier[-1] = {**earlier[-1], "to_rev": new["rev"], "at": new["modified"]}
+    merged: Record = {**new, "changes": [*earlier, *found][-keep:]}
+    merged["changed_at"] = merged["changes"][-1]["at"] if merged["changes"] else 0
     if new["gone_at"] is not None and old:
         merged["versions"], merged["owners"] = old["versions"], old["owners"]
         merged["latest"] = old["latest"]
