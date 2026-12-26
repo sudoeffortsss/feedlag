@@ -66,6 +66,7 @@ jobs:
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ vars.RELEASE_ROLE }}
+          role-duration-seconds: 5400 # longer than this job, or it could not ask how it ended
           aws-region: us-east-1
       # Alarms are only mentioned if somebody named one. AWS refuses a command with a field that its
       # document (infra/aws/release.tf) does not have, and that document can be older than this file.

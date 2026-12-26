@@ -1,7 +1,7 @@
 # How a new version gets here from GitHub without a stored key, and without the right to do more than
-# that. GitHub proves that `main` of our repository is asking, and AWS lends it a role for an hour. The
-# role can do one thing: ask the main machine to move to one version, and say which alarms do not count
-# while it does. It cannot send another command.
+# that. GitHub proves that `main` of our repository is asking, and AWS lends it a role for 90 minutes.
+# The role can do one thing: ask the main machine to move to one version, and say which alarms do not
+# count while it does. It cannot send another command.
 
 resource "aws_ssm_document" "roll" {
   name            = "${var.name}-roll"
@@ -85,9 +85,10 @@ data "aws_iam_policy_document" "release" {
 }
 
 resource "aws_iam_role" "release" {
-  count              = var.github_subject == "" ? 0 : 1
-  name               = "${var.name}-release"
-  assume_role_policy = data.aws_iam_policy_document.github[0].json
+  count                = var.github_subject == "" ? 0 : 1
+  name                 = "${var.name}-release"
+  assume_role_policy   = data.aws_iam_policy_document.github[0].json
+  max_session_duration = 5400 # what release.yml asks for
 }
 
 resource "aws_iam_role_policy" "release" {
