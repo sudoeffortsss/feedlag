@@ -8,9 +8,7 @@ PY    := $(VENV)/bin/python
 CACHE ?= $(HOME)/.cache/feedlag
 
 TAPES := cases $(wildcard release/tapes/*.jsonl.gz)
-CLOUDS := $(notdir $(patsubst %/main.tf,%,$(wildcard infra/*/main.tf)))
 KINDS ?= plain address undefined thread
-TARGET ?= programs
 IMAGE ?= feedlag
 
 export PYTHONPATH := src:.
@@ -49,18 +47,15 @@ scheduler:
 replay:
 	$(PY) -m release.replay check $(TAPES)
 
-# Form and plan of every cloud, without an account. Then AWS is built for real, on a stand-in.
+# Form and plan, without an account. Then all of it is built for real, on a stand-in for AWS.
+infra: export TF_DATA_DIR := $(CACHE)/tofu/aws
 infra:
-	@test -n "$(CLOUDS)" || { echo "infra: no cloud found"; exit 1; }
 	tofu fmt -check -recursive infra
-	@for pack in $(wildcard infra/*/pack-*.sh); do PYTHON="$(abspath $(PY))" bash $$pack || exit 1; done
+	PYTHON="$(abspath $(PY))" infra/aws/pack-outside.sh
 	@mkdir -p $(TF_PLUGIN_CACHE_DIR)
-	@for cloud in $(CLOUDS); do \
-	  echo "infra/$$cloud"; export TF_DATA_DIR=$(CACHE)/tofu/$$cloud; \
-	  tofu -chdir=infra/$$cloud init -backend=false -input=false -no-color >/dev/null \
-	    && tofu -chdir=infra/$$cloud validate -no-color \
-	    && tofu -chdir=infra/$$cloud test -no-color || exit 1; \
-	done
+	tofu -chdir=infra/aws init -backend=false -input=false -no-color >/dev/null
+	tofu -chdir=infra/aws validate -no-color
+	tofu -chdir=infra/aws test -no-color
 	$(PY) -m pytest infra
 
 workflows:
@@ -73,7 +68,7 @@ cluster:
 
 # Needs Docker.
 image:
-	docker build --target $(TARGET) --tag $(IMAGE) .
+	docker build --tag $(IMAGE) .
 	docker run --rm --read-only $(IMAGE) --help
 
 # Pin every package, with the fingerprint of every file, after changing pyproject.toml.

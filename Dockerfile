@@ -1,7 +1,4 @@
-# One image for all the programs. What comes after its name says which: poll, work or check.
-#
-#   make image                   tries it as well
-#   make image TARGET=compare    the measuring job for compare/
+# One image for all the programs. What comes after its name says which: poll, work, status or check.
 
 ARG BASE=python:3.13-slim-trixie@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
 
@@ -19,11 +16,3 @@ COPY --from=build /app /app
 ENV PATH=/app/bin:$PATH PYTHONUNBUFFERED=1
 USER 10001
 ENTRYPOINT ["python", "-m", "feedlag.cli"]
-
-# The same programs, and with them the replay and some recorded traffic.
-FROM programs AS compare
-WORKDIR /compare
-COPY tools tools
-COPY release release
-COPY compare compare
-ENTRYPOINT ["python", "-m", "compare.job"]

@@ -115,6 +115,5 @@ a verdict: people do hand packages over.
 | [`monitor/alarms.yml`](monitor/alarms.yml) | When somebody should look |
 | [`release`](release/) | How a new version goes out, and comes back by itself |
 | [`k8s`](k8s/), [`infra`](infra/) | Where it runs |
-| [`compare`](compare/) | The same work on two other clouds |
 
 `make env` and `make ci` run every check there is.
