@@ -15,6 +15,10 @@ tools=/Library/Developer/CommandLineTools
 if [ -n "$checker" ] && [ -z "${CXX:-}" ] && [ -x "$tools/usr/bin/c++" ]; then
   export CXX="$tools/usr/bin/c++" SDKROOT="$tools/SDKs/MacOSX.sdk"
 fi
+# On Linux the thread checker gets every name from llvm-symbolizer. Where this is set, as in a login
+# shell on Ubuntu, that program first asks a server about each library. That can take a minute and
+# more, and the scheduler stands still meanwhile.
+export DEBUGINFOD_URLS=
 
 cmake -S . -B "build/$kind" -G Ninja -DCHECKER="$checker" >/dev/null
 cmake --build "build/$kind" -j "${JOBS:-2}"
