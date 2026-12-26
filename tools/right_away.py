@@ -61,7 +61,10 @@ def waiting(npm: TapeNpm, clock: JumpClock) -> tuple[Counter[str], int]:
 
 def main(path: Path) -> int:
     with gzip.open(path, "rb") as lines:
-        start = float(orjson.loads(next(iter(lines)))["at"])
+        first = orjson.loads(next(iter(lines)))
+    if first.get("cut"):
+        raise SystemExit("this tape was cut out of a run, which never asked right away")
+    start = float(first["at"])
     clock = JumpClock(start)
     npm = TapeNpm(path, clock, start)
 

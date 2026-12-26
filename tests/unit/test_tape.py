@@ -125,6 +125,9 @@ def test_an_hour_cut_out_of_a_run_ends_in_the_same_records(tmp_path: Path, seed:
     marks = [PEOPLE.mark(name).encode() for name in ("ann", "bob", "cat", "dan")]
     assert not [m for m in marks if m in gzip.decompress(path.read_bytes())]
 
+    with pytest.raises(SystemExit, match="never asked right away"):
+        right_away.main(path)
+
     clock = JumpClock(START)
     again = OneBox(tape.TapeNpm(path, clock, START), clock, PEOPLE)
     again.run(START + 3_600)

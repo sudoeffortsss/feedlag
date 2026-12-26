@@ -237,7 +237,7 @@ def cut(home: Path, path: Path, start: float, minutes: float) -> None:
     first = min(x["seq"] for x in lines if x["k"] == "line") - 1
     with gzip.open(path, "wt") as tape:
         for line in [
-            {"k": "start", "at": start, "seq": first},
+            {"k": "start", "at": start, "seq": first, "cut": True},
             *sorted(lines, key=lambda x: x["t"]),
         ]:
             tape.write(json.dumps(line, separators=(",", ":"), ensure_ascii=False) + "\n")
