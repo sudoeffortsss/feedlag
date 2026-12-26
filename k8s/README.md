@@ -32,8 +32,8 @@ k8s/put.sh ghcr.io/OWNER/feedlag@sha256:...
 ## Checked how
 
 `pytest k8s` holds the files against the schemas of Kubernetes 1.37 and against each other: the
-settings are ones the programs read, all programs together stay under npm's five million requests a
-month, a worker can finish what it is doing before AWS takes its machine away, and nothing runs as
+settings are ones the programs read, the workers can ask twice as often as updates come in, a worker
+can finish what it is doing before AWS takes its machine away, and nothing runs as
 root. `put.sh` is tested with a stand-in for `kubectl`.
 
 Kubernetes 1.37.4 itself has taken all of these files, started the pods and rolled versions out and

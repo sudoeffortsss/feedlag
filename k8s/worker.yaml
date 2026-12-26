@@ -57,9 +57,10 @@ spec:
             - configMapRef: {name: feedlag}
             - secretRef: {name: feedlag}
           env:
-            # npm calls five million requests a month unreasonable. That is 1.9 a second for
-            # everything together, so with more workers each has to ask less often.
-            - {name: FEEDLAG_NPM_PER_SECOND, value: "0.5"}
+            # Three of these can ask twice as often as updates come in on average, because updates
+            # come in waves. What is really asked in a month has to stay below the five million
+            # that npm calls unreasonable. The alarm TooManyRequests watches that.
+            - {name: FEEDLAG_NPM_PER_SECOND, value: "1"}
             - {name: FEEDLAG_METRICS_PORT, value: "9100"}
             - name: FEEDLAG_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}

@@ -76,12 +76,14 @@ def test_two_pollers_never_overlap() -> None:
     assert (spec["replicas"], spec["strategy"]) == (1, {"type": "Recreate"})
 
 
-def test_everyone_together_asks_npm_less_than_it_allows() -> None:
-    """Five million requests a month is what npm's terms call unreasonable."""
+def test_the_workers_can_keep_up_and_npm_is_not_asked_too_much() -> None:
+    """Updates come in waves: 0.9 a second in one night, 1.5 a second over a whole day."""
+    a_day = 126_250  # updates, worked out from the feed on 2026-12-25
     workers = named("Deployment", "worker")["spec"]["replicas"]
-    copies = {"poller": 1, "check": 1, "worker": workers}
-    a_second = sum(float(settings(p)["FEEDLAG_NPM_PER_SECOND"]) * n for p, n in copies.items())
-    assert a_second * 31 * 86_400 < 5_000_000
+    can_ask = workers * float(settings("worker")["FEEDLAG_NPM_PER_SECOND"]) * 86_400
+    assert can_ask > 2 * a_day
+    feed = 86_400 / 15 + 86_400 / 300  # a page every 15 seconds, and a look back every 5 minutes
+    assert (a_day + feed) * 31 < 5_000_000  # one question for each update, as in the first night
 
 
 def test_a_worker_can_finish_before_its_machine_is_taken_away() -> None:
