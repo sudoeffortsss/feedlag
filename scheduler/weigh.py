@@ -1,17 +1,19 @@
 """All of npm in the table: how much memory, how long a start takes, and what one job costs.
 
 python -m scheduler.weigh 4773892
-SCHEDULER="python -m scheduler.plain" python -m scheduler.weigh 4773892
+SCHEDULER="python -m scheduler.plain" python -m scheduler.weigh 4773892 --no-rewrite
+
+For a moment while the journal is written anew there are two of them on the disk.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import random
 import statistics
 import string
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -102,8 +104,12 @@ def longest_silence(queue: SchedulerQueue, over: threading.Event, found: list[fl
 
 
 def main() -> None:
-    many = int(sys.argv[1])
-    home = Path(tempfile.mkdtemp(prefix="weigh-", dir=sys.argv[2] if len(sys.argv) > 2 else None))
+    flags = argparse.ArgumentParser()
+    flags.add_argument("many", type=int)
+    flags.add_argument("folder", nargs="?", help="where the journal goes")
+    flags.add_argument("--no-rewrite", action="store_true")
+    given = flags.parse_args()
+    many, home = given.many, Path(tempfile.mkdtemp(prefix="weigh-", dir=given.folder))
     found: dict[str, float | int | str] = {"scheduler": " ".join(COMMAND)[-40:], "jobs": many}
     scheduler = Scheduler(home, slack=0)
     try:
@@ -133,6 +139,8 @@ def main() -> None:
         used = cpu_seconds(scheduler.process.pid) - before
         found["microseconds of processor per job"] = used / passing * 1e6
 
+        if given.no_rewrite:
+            return
         # All of them again with an earlier time. That is one more change for each, and then the
         # journal is more than twice as long as it has to be and is written anew.
         queue, over = SchedulerQueue(scheduler.address, patience=300), threading.Event()
@@ -149,9 +157,9 @@ def main() -> None:
     finally:
         scheduler.stop()
         scheduler.journal.unlink()
-    for what, value in found.items():
-        print(f"{what:40} {value:,.2f}" if isinstance(value, float) else f"{what:40} {value}")
-    print(json.dumps(found))
+        for what, value in found.items():
+            print(f"{what:40} {value:,.2f}" if isinstance(value, float) else f"{what:40} {value}")
+        print(json.dumps(found))
 
 
 if __name__ == "__main__":
