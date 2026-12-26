@@ -4,12 +4,14 @@ use a worker that is known to lose updates, and expect to hear about it.
 
 from __future__ import annotations
 
+import gzip
 import shutil
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import orjson
 import pytest
 
 from feedlag.adapters.memory import JumpClock
@@ -24,7 +26,7 @@ from .drill import run
 from .judge import Verdict, judge
 from .npm_server import NpmServer
 from .stage import Setup
-from .traffic import MadeUp
+from .traffic import MadeUp, Recorded
 
 START = 1_800_000_000.0
 real_programs = pytest.mark.skipif(shutil.which("mongod") is None, reason="needs mongod")
@@ -63,6 +65,22 @@ def test_the_traffic_is_the_same_every_time_and_revisions_only_go_up() -> None:
         assert rev > last.get(package, 0)
         last[package] = rev
     assert lines() == lines()
+
+
+def test_a_recording_waits_for_its_cue(tmp_path: Path) -> None:
+    clock, tape = JumpClock(START), tmp_path / "tape.jsonl.gz"
+    lines = [
+        {"k": "start", "at": 0, "seq": 100},
+        {"k": "line", "t": 5, "seq": 103, "package": "a", "rev": 4, "gone": False},
+        {"k": "copy", "t": 9, "package": "a", "doc": document("a", 4, {})},
+    ]
+    tape.write_bytes(gzip.compress(b"\n".join(map(orjson.dumps, lines))))
+    npm = Recorded(tape, clock)
+    assert (npm.head(), npm.page(100, 10).updates) == (100, [])
+    assert npm.play(999) == 5
+    clock.sleep(10)
+    assert [u.package for u in npm.page(100, 10).updates] == ["a"]
+    assert npm.document("a").status == 200
 
 
 # The judge

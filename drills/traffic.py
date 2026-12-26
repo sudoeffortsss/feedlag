@@ -1,4 +1,6 @@
-"""A few minutes of made-up npm traffic, with npm's habits in the proportions we measured.
+"""What npm does while we break things: made-up traffic, or a recording of the real thing.
+
+The made-up kind has npm's habits in the proportions we measured.
 
 On 2026-12-24 we watched 400 real updates from the moment they were announced. 38 handed out the
 older copy first and caught up within 19 seconds. 31 were new packages that answered 404 for 47 to
@@ -8,13 +10,16 @@ announced about 1.5 updates a second.
 
 from __future__ import annotations
 
+import math
 import random
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from feedlag.ports import Clock
 from tests.fakes.npm import DAY, FakeNpm, document, manifest, unpublished
+from tools.tape import TapeNpm
 
 PER_SECOND = 1.5
 PEOPLE = ("ann", "bob", "cat", "dan")
@@ -50,11 +55,12 @@ class MadeUp(FakeNpm):
             doc = document(name, self.shelf[name][0], versions, modified=start - DAY)
             self.change(doc, start - DAY)
 
-    def play(self, seconds: float) -> None:
-        """Schedule `seconds` of updates, starting now."""
+    def play(self, seconds: float) -> float:
+        """Schedule `seconds` of updates, starting now. Returns how long it lasts."""
         at = start = self.clock.now()
         while (at := at + self.rng.expovariate(PER_SECOND)) < start + seconds:
             self._one_update(at, self.rng.uniform(0, 400))
+        return seconds
 
     def _one_update(self, at: float, dice: float) -> None:
         rng = self.rng
@@ -85,3 +91,14 @@ class MadeUp(FakeNpm):
             ready_after=rng.uniform(1, 19) if dice < 73 else 0.0,
             shown_after=rng.uniform(1, 15) if rng.random() < 0.006 else 0.0,
         )
+
+
+class Recorded(TapeNpm):
+    """A stretch of real traffic. It stands still until `play`, and lasts as long as it lasts."""
+
+    def __init__(self, tape: Path, clock: Clock) -> None:
+        super().__init__(tape, clock, start=math.inf)
+
+    def play(self, seconds: float) -> float:
+        self.start = self.clock.now()
+        return self.length

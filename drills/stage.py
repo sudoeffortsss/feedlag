@@ -39,6 +39,7 @@ class Setup:
     careless: bool = False  # use the worker that must fail
     aws: bool = False  # the queue and the ledger on a stand-in for AWS, not in files here
     scheduler: Path | None = None  # our own scheduler in place of the queue
+    tape: Path | None = None  # recorded npm traffic in place of the made-up kind
 
     @property
     def patience(self) -> int:
@@ -47,7 +48,8 @@ class Setup:
 
     def __str__(self) -> str:
         queue = "our scheduler" if self.scheduler else "SQS (stand-in)" if self.aws else "a file"
-        return f"{self.workers}{' careless' if self.careless else ''} workers, queue: {queue}"
+        workers = f"{self.workers}{' careless' if self.careless else ''} workers"
+        return f"{workers}, queue: {queue}, npm: {'recorded' if self.tape else 'made up'}"
 
 
 class Stage:
@@ -156,11 +158,13 @@ class Stage:
 
     def someone_busy(self, rng: random.Random) -> local.Program:
         """A worker that has an update in its hands right now, as far as the ledger knows."""
-        while True:
+        until = time.time() + 600 / self.setup.speed
+        while time.time() < until:
             holding = {e.held_by for e in self.ledger.oldest(State.OPEN, 1_000)}
             if busy := [w for w in self.workers if w.alive and w.alias in holding]:
                 return rng.choice(busy)
             time.sleep(0.005)
+        raise RuntimeError("nobody has had an update in ten minutes, is the traffic over?")
 
     def wait_until_done(self, at_most: float) -> None:
         """Until every update npm has shown us is done, or nobody is left who could finish it."""

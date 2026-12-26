@@ -32,7 +32,8 @@ written into its ledger, and its status page shows it.
 
 The programs are the real ones, each in its own process: `feedlag poll`, `feedlag work`, MongoDB. npm
 is played by a small server that says what npm would say, late documents, 404s for new packages and
-all, in the proportions we measured on 2026-12-24. The queue and the ledger are files on this machine.
+all, in the proportions we measured on 2026-12-24. With `--tape` it plays back a recording of the real
+npm instead (`tools/tape.py`). The queue and the ledger are files on this machine.
 With `--aws` they are SQS and DynamoDB, on a stand-in that keeps them in memory. With
 `--scheduler scheduler/build/plain/scheduler` the queue is our own scheduler.
 

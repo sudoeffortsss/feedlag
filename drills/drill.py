@@ -13,7 +13,7 @@ from .breaks import Drill
 from .judge import judge
 from .npm_server import NpmServer
 from .stage import Setup, Stage
-from .traffic import FastClock, MadeUp
+from .traffic import FastClock, MadeUp, Recorded
 
 LONGEST_WAIT = 1_800.0  # after the traffic ends; what is not done by then counts as lost
 
@@ -67,16 +67,16 @@ def run(
     seconds = seconds or drill.seconds
     if seconds is None:
         seconds = setup.patience + 20
-    rng, script = random.Random(seed), MadeUp(FastClock(setup.speed), seed=seed)
+    rng, clock = random.Random(seed), FastClock(setup.speed)
+    script = Recorded(setup.tape, clock) if setup.tape else MadeUp(clock, seed=seed)
     with NpmServer(script, speed=setup.speed) as npm, Stage(npm, home, setup) as stage:
-        script.play(60 + times * (seconds + 20) + 60)
+        ends = clock.now() + script.play(60 + times * (seconds + 20) + 60)
         stage.wait(60)  # the first updates come due after 20 seconds
         hits = []
         for _ in range(times):
             hits.append(drill.strike(stage, rng, seconds))
             stage.wait(rng.uniform(2, 10))
-        ends = max(t for t, _ in script.lines)
-        stage.wait(max(0.0, ends - script.clock.now()))
+        stage.wait(max(0.0, ends - clock.now()))
         stage.wait_until_done(LONGEST_WAIT)
         verdict = judge(stage.services, stage.began)
 
