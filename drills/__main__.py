@@ -41,6 +41,7 @@ def main() -> int:
     cli.add_argument("--aws", action="store_true", help="queue and ledger on a stand-in for AWS")
     cli.add_argument("--scheduler", type=Path, help="use this binary in place of the queue")
     cli.add_argument("--tape", type=Path, help="recorded traffic, see tools/tape.py")
+    cli.add_argument("--keep", action="store_true", help="leave the logs and the data in place")
     cli.add_argument("--save", type=Path, help="add the result to this file, one JSON per line")
     given = cli.parse_args()
 
@@ -71,7 +72,7 @@ def main() -> int:
         with given.save.open("a") as file:
             file.write(json.dumps(line) + "\n")
     clean = result.recovered_in is not None and not result.lost and not result.wrong
-    if clean:
+    if clean and not given.keep:
         shutil.rmtree(home)
     else:
         print(f"what the programs said is in {home}", file=sys.stderr)

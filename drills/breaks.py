@@ -12,6 +12,7 @@ from feedlag.local import Program
 from feedlag.ports import Entry, Update
 from feedlag.worker import OUR_SIDE
 
+from .small_disk import fill_up
 from .stage import Stage
 
 
@@ -133,6 +134,25 @@ def cut_network(stage: Stage, rng: random.Random, seconds: float) -> Hit:
     return Hit(at, waiting, signs=(OUR_SIDE, "busy: status 0"))
 
 
+def fill_disk(stage: Stage, rng: random.Random, seconds: float) -> Hit:
+    """Not a byte left where the queue, the ledger, the records and the logs are."""
+    stage.someone_busy(rng)
+    at, filler, before = time.time(), stage.home / "full", stage.ledger.load_position()
+    until = at + seconds / stage.setup.speed
+    while time.time() < until:
+        fill_up(filler)  # again and again, because a program that dies leaves room behind
+        time.sleep(0.2)
+    waiting, after = stage.held(), stage.ledger.load_position()
+    filler.unlink()  # and nobody does anything else
+
+    assert before is not None
+    assert after is not None
+    passed = [u for u in stage.npm.npm.page(before.seq, 1_000_000).updates if u.seq <= after.seq]
+    missing = len(passed) - len(stage.ledger.known(passed))
+    note = f"the poller went past {missing} updates it had not kept" if missing else ""
+    return Hit(at, waiting, signs=(OUR_SIDE,), note=note)
+
+
 def npm_busy(stage: Stage, rng: random.Random, seconds: float) -> Hit:
     """npm answers every question about a package with 429 and "come back in 60 seconds"."""
     at, stage.npm.busy = time.time(), str(round(60 / stage.setup.speed))
@@ -162,6 +182,7 @@ class Drill:
     strike: Callable[[Stage, random.Random, float], Hit]
     seconds: float | None = 0.0  # how long it stays broken. None: 20 more than a worker is given
     back: str = "all done after"
+    small_disk: bool = False
 
 
 DRILLS = {
@@ -170,6 +191,7 @@ DRILLS = {
     "kill-poller": Drill("killed the poller", kill_poller, back="reading again after"),
     "stop-database": Drill("killed the database for {:g} s", stop_database, 120),
     "cut-network": Drill("cut the network for {:g} s", cut_network, 120),
+    "fill-disk": Drill("filled the disk for {:g} s", fill_disk, 120, small_disk=True),
     "npm-busy": Drill("npm said 429 for {:g} s", npm_busy, 300),
     "kill-scheduler": Drill("killed the scheduler", kill_scheduler, back="answering again after"),
     "kill-everything": Drill("killed everything at once, for {:g} s", kill_everything, 10),

@@ -12,6 +12,7 @@ from statistics import median
 from .breaks import Drill
 from .judge import judge
 from .npm_server import NpmServer
+from .small_disk import small_disk
 from .stage import Setup, Stage
 from .traffic import FastClock, MadeUp, Recorded
 
@@ -65,6 +66,15 @@ def run(
     times: int = 1,
     seconds: float | None = None,
     seed: int = 1,
+) -> Result:
+    if drill.small_disk:
+        with small_disk(home) as disk:
+            return _run(drill, disk, setup, times, seconds, seed)
+    return _run(drill, home, setup, times, seconds, seed)
+
+
+def _run(
+    drill: Drill, home: Path, setup: Setup, times: int, seconds: float | None, seed: int
 ) -> Result:
     seconds = seconds or drill.seconds
     if seconds is None:

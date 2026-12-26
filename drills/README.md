@@ -18,6 +18,7 @@ makes every wait ten times shorter, for trying things out.
 | `kill-poller` | `kill -9` on the poller just after npm handed it a page, so it dies between two of its four steps |
 | `stop-database` | `kill -9` on MongoDB, and nothing there for two minutes |
 | `cut-network` | for two minutes the database and npm neither refuse nor answer. A program has to notice by itself that it is waiting for nothing |
+| `fill-disk` | not a byte left on the disk with the queue, the ledger, the records and the logs, for two minutes. It has a small disk of its own, made from a file, so it only works on a Mac |
 | `npm-busy` | npm answers 429 and "come back in 60 seconds" to every question, for five minutes |
 | `kill-everything` | the poller, the workers and the database get `kill -9` in the same moment |
 | `kill-scheduler` | `kill -9` on our own scheduler while workers have jobs from it |
