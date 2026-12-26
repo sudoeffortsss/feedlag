@@ -73,13 +73,14 @@ def test_a_recording_waits_for_its_cue(tmp_path: Path) -> None:
         {"k": "start", "at": 0, "seq": 100},
         {"k": "line", "t": 5, "seq": 103, "package": "a", "rev": 4, "gone": False},
         {"k": "copy", "t": 9, "package": "a", "doc": document("a", 4, {})},
+        {"k": "line", "t": 70, "seq": 106, "package": "b", "rev": 2, "gone": False},
     ]
     tape.write_bytes(gzip.compress(b"\n".join(map(orjson.dumps, lines))))
     npm = Recorded(tape, clock)
     assert (npm.head(), npm.page(100, 10).updates) == (100, [])
-    assert npm.play(999) == 5
-    clock.sleep(10)
-    assert [u.package for u in npm.page(100, 10).updates] == ["a"]
+    assert npm.play(60) == 60
+    clock.sleep(100)
+    assert [u.package for u in npm.page(100, 10).updates] == ["a"]  # the rest is not played
     assert npm.document("a").status == 200
 
 
@@ -168,7 +169,7 @@ def test_killed_workers_lose_nothing(tmp_path: Path) -> None:
     assert (result.lost, result.wrong) == (0, 0)
     assert result.caught >= 2
     assert result.recovered_in is not None
-    assert 5 < result.recovered_in < 20  # the queue gives an update back after 9 seconds
+    assert 100 < result.recovered_in < 400  # the queue gives an update back after 180 seconds
 
 
 @real_programs

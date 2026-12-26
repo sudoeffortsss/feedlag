@@ -41,6 +41,8 @@ class NpmServer:
     def __init__(self, npm: Npm, *, speed: float = 1.0) -> None:
         self.npm, self.speed = npm, speed
         self.busy: str | None = None  # while set, every document is refused with this Retry-After
+        self.reachable = threading.Event()  # while cleared, questions arrive and nothing comes back
+        self.reachable.set()
         self.asked: list[Asked] = []
         self.pages: queue.SimpleQueue[Page] = queue.SimpleQueue()  # each page, once it is sent
         server, rng = self, random.Random(1)
@@ -50,6 +52,7 @@ class NpmServer:
             disable_nagle_algorithm = True
 
             def do_GET(self) -> None:
+                server.reachable.wait()
                 url = urlsplit(self.path)
                 if url.path.endswith("/_changes"):
                     server._feed(self, parse_qs(url.query))
@@ -68,6 +71,7 @@ class NpmServer:
         return self
 
     def __exit__(self, *_: object) -> None:
+        self.reachable.set()
         self._http.shutdown()
         self._http.server_close()
 

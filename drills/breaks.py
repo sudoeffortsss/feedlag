@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 
 from feedlag.local import Program
 from feedlag.ports import Entry, Update
+from feedlag.worker import OUR_SIDE
 
 from .stage import Stage
 
@@ -18,9 +19,9 @@ from .stage import Stage
 class Hit:
     at: float
     held: list[Update] = field(default_factory=list)  # in somebody's hands when it happened
-    sign: str = ""  # an update is also caught if its log says this after `at`
+    signs: tuple[str, ...] = ()  # an update is also caught if its log says one of these later on
     back: float | None = None  # when it worked again, for damage that no single update can show
-    note: str = ""
+    note: str = ""  # something that is not true every time, and worth counting
 
     def seconds(self, entries: list[Entry]) -> float | None:
         """From the damage until the last update caught in it was done. None: it never was."""
@@ -36,7 +37,7 @@ class Hit:
             e
             for e in entries
             if (e.update.package, e.update.rev) in held
-            or (self.sign and any(t >= self.at and self.sign in event for t, event in e.log))
+            or any(t >= self.at and event.startswith(self.signs) for t, event in e.log)
         ]
 
 
@@ -72,8 +73,8 @@ def freeze_worker(stage: Stage, rng: random.Random, seconds: float) -> Hit:
             stage.wait(seconds)
             still = stage.held(worker.alias)
             worker.process.send_signal(signal.SIGCONT)
-            given = sum(u not in still for u in held)
-            return Hit(at, held, note=f"{given} of {len(held)} given to somebody else")
+            given = any(u not in still for u in held)
+            return Hit(at, held, note="somebody else took over" if given else "")
         worker.process.send_signal(signal.SIGCONT)
 
 
@@ -91,7 +92,8 @@ def kill_poller(stage: Stage, rng: random.Random, seconds: float) -> Hit:
     while not pages.empty():
         pages.get()
     pages.get()  # the next one, read by its successor
-    return Hit(at, page.updates, back=time.time(), note="halfway through a page" if halfway else "")
+    note = "it died halfway through a page" if halfway else ""
+    return Hit(at, page.updates, back=time.time(), note=note)
 
 
 def kill_scheduler(stage: Stage, rng: random.Random, seconds: float) -> Hit:
@@ -112,17 +114,31 @@ def stop_database(stage: Stage, rng: random.Random, seconds: float) -> Hit:
     waiting = stage.held()  # these still hope for an answer; the others gave up and were put back
     stage.database.start()
     stage.down.clear()
-    return Hit(at, waiting, sign="our side failed")
+    return Hit(at, waiting, signs=(OUR_SIDE,))
+
+
+def cut_network(stage: Stage, rng: random.Random, seconds: float) -> Hit:
+    """The database, npm and the scheduler neither refuse nor answer, as if a cable was pulled."""
+    stage.someone_busy(rng)
+    far_away = [stage.database, *([stage.scheduler] if stage.scheduler else [])]
+    at = time.time()
+    stage.npm.reachable.clear()
+    for program in far_away:
+        program.process.send_signal(signal.SIGSTOP)
+    stage.wait(seconds)
+    waiting = stage.held()
+    for program in far_away:
+        program.process.send_signal(signal.SIGCONT)
+    stage.npm.reachable.set()
+    return Hit(at, waiting, signs=(OUR_SIDE, "busy: status 0"))
 
 
 def npm_busy(stage: Stage, rng: random.Random, seconds: float) -> Hit:
     """npm answers every question about a package with 429 and "come back in 60 seconds"."""
-    at, before = time.time(), len(stage.npm.asked)
-    stage.npm.busy = str(round(60 / stage.setup.speed))
+    at, stage.npm.busy = time.time(), str(round(60 / stage.setup.speed))
     stage.wait(seconds)
     stage.npm.busy = None
-    refused = sum(a.status == 429 for a in stage.npm.asked[before:])
-    return Hit(at, sign="busy: status 429", note=f"{refused} questions refused")
+    return Hit(at, signs=("busy: status 429",))
 
 
 def kill_everything(stage: Stage, rng: random.Random, seconds: float) -> Hit:
@@ -153,6 +169,7 @@ DRILLS = {
     "freeze-worker": Drill("froze a worker for {:g} s", freeze_worker, None),
     "kill-poller": Drill("killed the poller", kill_poller, back="reading again after"),
     "stop-database": Drill("killed the database for {:g} s", stop_database, 120),
+    "cut-network": Drill("cut the network for {:g} s", cut_network, 120),
     "npm-busy": Drill("npm said 429 for {:g} s", npm_busy, 300),
     "kill-scheduler": Drill("killed the scheduler", kill_scheduler, back="answering again after"),
     "kill-everything": Drill("killed everything at once, for {:g} s", kill_everything, 10),

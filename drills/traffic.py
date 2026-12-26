@@ -94,11 +94,12 @@ class MadeUp(FakeNpm):
 
 
 class Recorded(TapeNpm):
-    """A stretch of real traffic. It stands still until `play`, and lasts as long as it lasts."""
+    """A stretch of real traffic. It stands still until `play`."""
 
     def __init__(self, tape: Path, clock: Clock) -> None:
         super().__init__(tape, clock, start=math.inf)
 
     def play(self, seconds: float) -> float:
         self.start = self.clock.now()
-        return self.length
+        self.lines = [(t, u) for t, u in self.lines if t <= seconds]
+        return min(seconds, self.length)

@@ -24,7 +24,9 @@ class Result:
     what: str
     caught: int  # updates that were in it when it broke
     back: str
-    recovered_in: float | None  # the slowest time, in seconds. None: something never recovered
+    # The slowest time, in seconds as the pipeline counts them: at speed 10 a real one is ten of
+    # these. None: something never recovered.
+    recovered_in: float | None
     typical: float | None  # the middle one
     updates: int
     lost: int
@@ -48,7 +50,7 @@ class Result:
         ]
         parts += [self.note] if self.note else []
         parts += [self.running]
-        parts += [f"clock x{self.speed:g}"] if self.speed != 1 else []
+        parts += [f"played {self.speed:g} times as fast"] if self.speed != 1 else []
         return " | ".join(parts)
 
     def body(self) -> dict[str, object]:
@@ -79,6 +81,7 @@ def run(
         stage.wait(max(0.0, ends - clock.now()))
         stage.wait_until_done(LONGEST_WAIT)
         verdict = judge(stage.services, stage.began)
+        refused = sum(asked.status == 429 for asked in npm.asked)
 
     with (home / "lost.txt").open("w") as file:
         for package in {*(p for p, _ in verdict.lost), *verdict.wrong}:
@@ -87,10 +90,12 @@ def run(
                 print(package, e.update.rev, e.state, e.held_by, story, file=file)
 
     took = [hit.seconds(verdict.entries) for hit in hits]
-    done = [t for t in took if t is not None]
+    done = [t * setup.speed for t in took if t is not None]
     caught = {(e.update.package, e.update.rev) for h in hits for e in h.caught(verdict.entries)}
     what = drill.what.format(seconds) + (f", {times} times" if times > 1 else "")
-    notes = Counter(hit.note for hit in hits if hit.note)
+    counted = Counter(hit.note for hit in hits if hit.note)
+    notes = [f"{n} of {times} times {note}" if times > 1 else note for note, n in counted.items()]
+    notes += [f"{refused} questions refused"] if refused else []
     return Result(
         at=hits[0].at,
         what=what,
@@ -104,5 +109,5 @@ def run(
         parked=verdict.parked,
         running=str(setup),
         speed=setup.speed,
-        note="; ".join(f"{n} x {note}" if times > 1 else note for note, n in notes.items()),
+        note="; ".join(notes),
     )
