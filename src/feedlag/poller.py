@@ -87,7 +87,7 @@ class Poller:
             page = self.npm.page(since, PAGE)
             behind = [u for u in page.updates if u.seq <= self.position.seq]
             found += self._take_in(behind)
-            if not page.updates or page.last_seq <= since:
+            if page.last_seq <= since:  # an empty page repeats the number it was given
                 break
             since = page.last_seq
         self._late += found

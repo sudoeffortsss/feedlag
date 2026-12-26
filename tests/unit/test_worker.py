@@ -417,7 +417,7 @@ def test_an_update_put_back_by_hand_starts_counting_again(
 
 
 def test_one_bad_update_does_not_stop_the_others(
-    box: OneBox, npm: FakeNpm, monkeypatch: pytest.MonkeyPatch
+    box: OneBox, npm: FakeNpm, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The loop itself, with threads. Everything else here hands the jobs over one by one."""
     stop: list[bool] = []
@@ -436,6 +436,7 @@ def test_one_bad_update_does_not_stop_the_others(
     work(box.worker(), stop, at_once=4)
     assert set(box.records.packages) == {f"p{n}" for n in range(20) if n != 7}
     assert line(box, "p7").log[-1][1] == "our side failed: ValueError"
+    assert caplog.messages == ["could not finish p7 5: ValueError('not this one')"]
 
 
 def test_a_queue_that_hiccups_does_not_cost_a_thread(
