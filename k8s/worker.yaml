@@ -24,9 +24,10 @@ spec:
     metadata:
       labels: {program: worker}
     spec:
-      # Told to stop, a worker finishes what it has in its hands. That can take the 10 seconds it
-      # listens to the queue, 10 to reach npm, and 60 without a byte from npm. AWS gives two minutes
-      # of warning before it takes a spare machine back, so it has to fit in those.
+      # Told to stop, for a new version or because a machine is emptied on purpose, a worker finishes
+      # what it has in its hands. That can take the 10 seconds it listens to the queue, 10 to reach
+      # npm, and 60 without a byte from npm. When AWS takes a spare machine back nobody tells the
+      # worker. It is simply gone, and the queue gives its updates to others after three minutes.
       terminationGracePeriodSeconds: 100
       affinity:
         nodeAffinity:

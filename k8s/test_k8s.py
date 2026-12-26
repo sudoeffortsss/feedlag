@@ -86,9 +86,9 @@ def test_the_workers_can_keep_up_and_npm_is_not_asked_too_much() -> None:
     assert (a_day + feed) * 31 < 5_000_000  # one question for each update, as in the first night
 
 
-def test_a_worker_can_finish_before_its_machine_is_taken_away() -> None:
+def test_a_worker_that_is_told_to_stop_can_finish_what_it_has() -> None:
     grace = pods()["worker"]["terminationGracePeriodSeconds"]
-    assert 10 + 10 + 60 < grace < 120  # listen, connect, read; and AWS's two minutes
+    assert grace > 10 + 10 + 60  # listen, connect, read
 
 
 def test_a_slow_start_is_not_taken_for_a_hang() -> None:
