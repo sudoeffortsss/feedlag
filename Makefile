@@ -24,6 +24,7 @@ ci: lint types test scheduler replay infra workflows
 env:
 	python3.13 -m venv $(VENV)
 	$(PY) -m pip install --quiet --require-hashes -r release/requirements-dev.txt
+	$(PY) -m pip install --quiet --no-deps --editable .
 
 lint:
 	$(PY) -m ruff format --check .

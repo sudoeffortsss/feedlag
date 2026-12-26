@@ -131,5 +131,7 @@ and none of this has been on a real account yet.
 - The files in `k8s/`, `monitor/` and `release/roll.py` go to the main machine once, when it is new.
   To bring newer ones, replace it with `tofu apply -replace=aws_instance.main`. The workers follow
   by themselves. Nothing is lost, because nothing is kept there except Prometheus' own history.
+- When an alarm in `monitor/` rings, it turns red on Prometheus' own page and it stops a release.
+  It does not send anybody a mail.
 - A machine that AWS took back would stay on the cluster's list for good. `forget-machines.sh`
   takes it off after it has been silent for ten to twenty minutes.
