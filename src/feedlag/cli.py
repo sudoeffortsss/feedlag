@@ -25,7 +25,7 @@ from pathlib import Path
 
 from prometheus_client import start_http_server
 
-from . import programs
+from . import local, programs
 from .config import Services, Settings
 from .ports import Entry, State
 
@@ -40,15 +40,14 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(sent, lambda *_: stop.append(True))
 
     if given.command == "local":
-        from . import local
-
         return local.run(
             given.home.expanduser(), stop, workers=given.workers, per_second=given.per_second
         )
 
-    services = Services(Settings.from_env())
+    services = Services(Settings.from_env(), stop)
     match given.command:
         case "poll" | "work":
+            local.stop_with_the_starter(stop)
             if services.settings.metrics_port:
                 start_http_server(services.settings.metrics_port)
             (programs.poll if given.command == "poll" else programs.run_worker)(services, stop)

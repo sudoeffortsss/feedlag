@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import socket
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -25,11 +26,17 @@ DISK, SCHEDULER = "disk:", "scheduler://"
 
 
 class SystemClock:
+    def __init__(self, stop: Sequence[bool] = ()) -> None:
+        self._stop = stop
+
     def now(self) -> float:
         return time.time()
 
     def sleep(self, seconds: float) -> None:
-        time.sleep(seconds)
+        """Wakes up early if the program is told to stop."""
+        until = time.monotonic() + seconds
+        while not self._stop and (left := until - time.monotonic()) > 0:
+            time.sleep(min(left, 0.25))
 
 
 @dataclass(frozen=True)
@@ -78,9 +85,9 @@ class Settings:
 class Services:
     """Each one is made when it is first used, so a program only connects to what it needs."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, stop: Sequence[bool] = ()) -> None:
         self.settings = settings
-        self.clock = SystemClock()
+        self.clock = SystemClock(stop)
 
     def _aws(self, service: str) -> Any:
         import boto3

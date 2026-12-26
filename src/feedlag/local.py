@@ -2,7 +2,8 @@
 
 These are the programs that run in the cloud, each in its own process, so any of them can be killed
 without the others noticing. Whatever ends is started again. Everything they know is in one folder,
-so stopping this and starting it tomorrow goes on from the same place in the feed.
+so stopping this and starting it tomorrow goes on from the same place in the feed. If this program
+itself is killed, the others notice and stop on their own.
 """
 
 from __future__ import annotations
@@ -10,9 +11,11 @@ from __future__ import annotations
 import os
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -24,6 +27,7 @@ from pymongo.errors import OperationFailure
 from .config import DISK
 
 RESTART_AFTER = 1.0
+STARTER = "FEEDLAG_STARTER"  # the process that keeps this one running
 FEED_REQUESTS = 0.25  # of the requests to npm, this many a second are kept for the feed
 
 
@@ -48,7 +52,7 @@ class Program:
 
     def start(self) -> None:
         self.lives += 1
-        env = {**os.environ, **self.env, "FEEDLAG_NAME": self.alias}
+        env = {**os.environ, **self.env, "FEEDLAG_NAME": self.alias, STARTER: str(os.getpid())}
         with self.log.open("ab") as log:
             # In a group of its own, so that Ctrl-C reaches only us and we stop them in order.
             self.process = subprocess.Popen(
@@ -93,6 +97,20 @@ def run(home: Path, stop: Sequence[bool], *, workers: int, per_second: float) ->
     return 0
 
 
+def stop_with_the_starter(stop: list[bool]) -> None:
+    """If the one who started us is gone, nobody can stop us, and we would ask npm for ever."""
+    starter = os.environ.get(STARTER)
+    if starter is None:
+        return
+
+    def watch() -> None:
+        while os.getppid() == int(starter):
+            time.sleep(1)
+        stop.append(True)
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
 def environment(home: Path, mongo: str) -> dict[str, str]:
     key = home / "people.key"
     if not key.exists():
@@ -115,6 +133,7 @@ def start_database(home: Path, programs: list[Program]) -> str:
         raise SystemExit("mongod is not installed; on a Mac: brew install mongodb-community")
     data, port = home / "records", free_port()
     data.mkdir(exist_ok=True)
+    _stop_leftover(data)
     command = [mongod, "--dbpath", str(data), "--port", str(port), "--bind_ip", "127.0.0.1"]
     # One member is enough here, but a write that waits for a majority needs a replica set.
     command += ["--quiet", "--replSet", "rs0", "--wiredTigerCacheSizeGB", "0.25"]
@@ -132,6 +151,22 @@ def start_database(home: Path, programs: list[Program]) -> str:
         time.sleep(0.05)
     client.close()
     return uri
+
+
+def _stop_leftover(data: Path) -> None:
+    """A database from before can still be there if its starter was killed. Its lock file has the
+    process id. Ids are used again, so make sure that it really is our database.
+    """
+    lock = data / "mongod.lock"
+    pid = lock.read_text().strip() if lock.exists() else ""
+    if not pid.isdigit():
+        return
+    asked = ["ps", "-o", "command=", "-p", pid]
+    if str(data) not in subprocess.run(asked, capture_output=True, text=True).stdout:
+        return
+    os.kill(int(pid), signal.SIGTERM)
+    while subprocess.run(asked, capture_output=True).returncode == 0:
+        time.sleep(0.1)
 
 
 def free_port() -> int:
