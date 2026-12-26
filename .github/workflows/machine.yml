@@ -35,7 +35,7 @@ jobs:
           here=$(hostname -I | cut -d' ' -f1)
           docker run --detach --network host mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c --bind_ip_all
           PYTHONPATH=src:. .venv/bin/python infra/aws/stand_ins.py "$here" > settings.json 2> log.txt &
-          until [ -s settings.json ]; do sleep 1; done
+          for _ in {1..60}; do [ -s settings.json ] && break; sleep 1; done
           secret() { aws ssm put-parameter --type SecureString --name "/feedlag/$1" --value "$2"; }
           secret mongo-uri "mongodb://$here:27017/?directConnection=true"
           secret people-key "$(openssl rand -hex 32)"
@@ -56,7 +56,7 @@ jobs:
           pkill -USR1 -f stand_ins.py # about 300 updates in 20 seconds
           sleep 130 # everything runs ten times as fast, and a check leaves out the last ten minutes
           page=/api/v1/namespaces/feedlag/services/status:http/proxy/status.json
-          until [ "$(kubectl get --raw "$page" | jq .open)" = 0 ]; do sleep 5; done
+          for _ in {1..40}; do [ "$(kubectl get --raw "$page" | jq .open)" = 0 ] && break; sleep 5; done
           kubectl create job now --from cronjob/check
           kubectl wait --for condition=Complete job/now --timeout 120s
           kubectl logs job/now | tee said.txt
@@ -68,6 +68,6 @@ jobs:
           grep -q 'went back: ' said.txt
       - if: failure()
         run: |
-          sudo journalctl --unit k3s --no-pager --lines 60
+          tail -5 log.txt; sudo journalctl --unit k3s --no-pager --lines 60
           kubectl get pods,events --output wide
           kubectl logs --selector program --prefix --tail 20
