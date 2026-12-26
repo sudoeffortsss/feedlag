@@ -107,7 +107,8 @@ def _run(
     what = drill.what.format(seconds) + (f", {times} times" if times > 1 else "")
     counted = Counter(hit.note for hit in hits if hit.note)
     notes = [f"{n} of {times} times {note}" if times > 1 else note for note, n in counted.items()]
-    notes += [f"{refused} questions refused"] if refused else []
+    pushy = sum(hit.pushy for hit in hits)
+    notes += [f"{refused} questions refused, {pushy} after npm had said wait"] if refused else []
     why = Counter(e.reason for e in verdict.entries if e.state is State.PARKED)
     notes += [f"{n} set aside because {reason}" for reason, n in why.items()]
     return Result(

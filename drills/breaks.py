@@ -23,6 +23,7 @@ class Hit:
     signs: tuple[str, ...] = ()  # an update is also caught if its log says one of these later on
     back: float | None = None  # when it worked again, for damage that no single update can show
     note: str = ""  # something that is not true every time, and worth counting
+    pushy: int = 0  # questions to npm after it had told one of us to wait
 
     def seconds(self, entries: list[Entry]) -> float | None:
         """From the damage until the last update caught in it was done. None: it never was."""
@@ -155,10 +156,15 @@ def fill_disk(stage: Stage, rng: random.Random, seconds: float) -> Hit:
 
 def npm_busy(stage: Stage, rng: random.Random, seconds: float) -> Hit:
     """npm answers every question about a package with 429 and "come back in 60 seconds"."""
-    at, stage.npm.busy = time.time(), str(round(60 / stage.setup.speed))
+    at, before, wait = time.time(), len(stage.npm.asked), 60 / stage.setup.speed
+    stage.npm.busy = str(round(wait))
     stage.wait(seconds)
     stage.npm.busy = None
-    return Hit(at, signs=("busy: status 429",))
+    refused = [a for a in stage.npm.asked[before:] if a.status == 429]
+    told = min((a.answered for a in refused), default=at)
+    # A tenth of a second for the news to get around. What was asked before that is no push.
+    pushy = sum(told + 0.1 < a.came < told + wait for a in refused)
+    return Hit(at, signs=("busy: status 429",), pushy=pushy)
 
 
 def kill_everything(stage: Stage, rng: random.Random, seconds: float) -> Hit:

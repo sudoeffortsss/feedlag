@@ -25,9 +25,14 @@ FETCH_SECONDS = (0.09, 0.11, 0.13, 0.15, 0.16, 0.18, 0.21, 0.27, 0.35, 0.47, 0.8
 
 @dataclass(frozen=True)
 class Asked:
-    at: float
+    came: float
+    answered: float
     what: str  # a package name, or "feed"
     status: int
+
+
+class _Client(BaseHTTPRequestHandler):
+    came = 0.0  # when the question arrived
 
 
 class _Quiet(ThreadingHTTPServer):
@@ -47,11 +52,12 @@ class NpmServer:
         self.pages: queue.SimpleQueue[Page] = queue.SimpleQueue()  # each page, once it is sent
         server, rng = self, random.Random(1)
 
-        class Handler(BaseHTTPRequestHandler):
+        class Handler(_Client):
             protocol_version = "HTTP/1.1"
             disable_nagle_algorithm = True
 
             def do_GET(self) -> None:
+                self.came = time.time()
                 server.reachable.wait()
                 url = urlsplit(self.path)
                 if url.path.endswith("/_changes"):
@@ -75,7 +81,7 @@ class NpmServer:
         self._http.shutdown()
         self._http.server_close()
 
-    def _feed(self, client: BaseHTTPRequestHandler, query: dict[str, list[str]]) -> None:
+    def _feed(self, client: _Client, query: dict[str, list[str]]) -> None:
         if "descending" in query:
             self._send(client, 200, {"results": [{"seq": self.npm.head()}]}, "feed")
             return
@@ -92,7 +98,7 @@ class NpmServer:
         self._send(client, 200, {"results": lines, "last_seq": page.last_seq}, "feed")
         self.pages.put(page)
 
-    def _document(self, client: BaseHTTPRequestHandler, package: str) -> None:
+    def _document(self, client: _Client, package: str) -> None:
         if self.busy is not None:
             headers = {"Retry-After": self.busy}
             self._send(client, 429, {"error": "too many requests"}, package, headers)
@@ -102,13 +108,13 @@ class NpmServer:
 
     def _send(
         self,
-        client: BaseHTTPRequestHandler,
+        client: _Client,
         status: int,
         body: bytes | dict[str, Any],
         what: str,
         headers: dict[str, str] | None = None,
     ) -> None:
-        self.asked.append(Asked(time.time(), what, status))
+        self.asked.append(Asked(client.came, time.time(), what, status))
         raw = body if isinstance(body, bytes) else orjson.dumps(body)
         client.send_response(status)
         for name, value in {**(headers or {}), "Content-Length": str(len(raw))}.items():

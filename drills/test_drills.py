@@ -52,6 +52,7 @@ def test_the_server_says_what_the_script_says() -> None:
         server.busy = "60"
         reply = asker.document("b")
         assert (reply.status, reply.retry_after) == (429, "60")
+        assert server.asked[-1].came <= server.asked[-1].answered
 
 
 def test_the_traffic_is_the_same_every_time_and_revisions_only_go_up() -> None:
