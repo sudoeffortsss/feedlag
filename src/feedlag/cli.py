@@ -43,7 +43,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     stop: list[bool] = []
     for sent in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):  # the last one: the window closed
-        signal.signal(sent, lambda *_: stop.append(True))
+        if signal.getsignal(sent) is not signal.SIG_IGN:  # under nohup that is wanted
+            signal.signal(sent, lambda *_: stop.append(True))
 
     if given.command == "local":
         return local.run(
