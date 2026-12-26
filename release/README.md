@@ -6,6 +6,8 @@ you start it ─► every check, and the image ─────► one worker ─
                     └─ stops here                     └──────────────┴── trouble: everything goes back
 ```
 
+The C++ scheduler is not in the image, so a release does not wait for its checks.
+
 **`replay.py`** is the last check. It sends recorded npm traffic through the real poller and worker
 and compares the records with the ones we keep in `expected/`, byte for byte. A recording mostly
 holds ordinary traffic, so `cases.py` adds a made-up stretch in which every awkward thing happens
@@ -34,8 +36,8 @@ gh workflow run release -f despite=WorkersFail
 
 Several go in quotes, with a space between them: `-f despite="WorkersFail UpdatesOverdue"`. What is
 named counts for nothing then, at the start and on the way. Any other still stops the release or
-takes it back. There is no way to leave out all of them. The alarm about too many questions to npm
-never counts: another version cannot take back what we asked last week.
+takes it back. No word stands for all of them, so each one has to be named. The alarm about too many
+questions to npm never counts: another version cannot take back what we asked last week.
 
 ## How it was tried
 

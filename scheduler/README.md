@@ -16,7 +16,7 @@ does, so nothing else had to change.
 
 On a Mac: `brew install cmake ninja grpc`. The tests that start real processes also need
 `pip install '.[scheduler,dev]'` in the repository's `.venv`; without it they are left out, and it says
-so.
+so. Where `CI` is set, as on GitHub, that is an error.
 
 ```sh
 scheduler/check.sh plain
@@ -143,8 +143,8 @@ while it dies again and again.
 That makes 57 tests in C++ and 16 with real processes. All of them pass in all four builds: the plain
 one, and those that look for memory mistakes, undefined behaviour and unsafe use of threads. In the
 last one, four of the sixteen failed at first. The checker asked another program for the name of every
-function it had a question about, and the scheduler stood still meanwhile, for up to six seconds.
-[`thread_checker.cc`](tests/thread_checker.cc) tells it to look for itself.
+function it had a question about, and the scheduler stood still meanwhile, for up to six seconds. On a
+Mac, [`thread_checker.cc`](tests/thread_checker.cc) tells it to look for itself.
 
 The drills and all the numbers are from a Mac. The tests have also passed on a small Linux with an ARM
 processor. One of the 57 is about how a Mac saves to its disk, and is left out there.

@@ -1,6 +1,7 @@
-# The main machine's start script, as it is, on a real Linux with the kind of processor it has on AWS.
-# Does k3s come up with our image? Is an update lost? Is a version that cannot start taken back? AWS,
-# npm and the database are stand-ins. Only by hand: gh workflow run machine -f image=ghcr.io/...
+# The main machine's start script, as it is but for one line, on a real Linux with the kind of
+# processor it has on AWS. Does k3s come up with our image? Is an update lost? Is a version that cannot
+# start taken back? AWS, npm and the database are stand-ins. Only by hand:
+# gh workflow run machine -f image=ghcr.io/...
 name: machine
 run-name: machine ${{ inputs.image }} # so that a green run says which image it was
 
@@ -51,7 +52,7 @@ jobs:
           blanks="{image = var.image, files = local.files, settings = $(cat settings.json)}"
           echo "base64encode(templatefile(\"start-main.sh\", merge(local.start, $blanks)))" |
             tofu -chdir=infra/aws console | tr -d '"\n' | base64 --decode > start-main.sh
-          # The one thing that is not as on AWS. k3s has no login for Docker Hub, which counts what it
+          # The one line it does not have on AWS. k3s has no login for Docker Hub, which counts what it
           # hands out by address, and here strangers share ours. If the mirror is down, k3s goes there.
           sed -i 's|^configs:$|mirrors: {docker.io: {endpoint: ["https://mirror.gcr.io"]}}\n&|' start-main.sh
           grep -q '^mirrors: ' start-main.sh

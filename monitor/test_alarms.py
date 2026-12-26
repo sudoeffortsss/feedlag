@@ -48,7 +48,7 @@ def test_a_release_waits_for_all_of_them_but_one() -> None:
 @pytest.mark.parametrize(
     "name", ["UpdatesOverdue", "FeedNotRead", "NobodyIsLooking", "WorkersFail"]
 )
-def test_the_ones_a_release_waits_for_ring_within_five_minutes(name: str) -> None:
+def test_the_first_four_ring_within_five_minutes(name: str) -> None:
     """The worst case: the gauges are a minute old, and two collections of 15 seconds go by."""
     [alarm] = [a for a in ALARMS if a["alert"] == name]
     number = re.search(r"> (\d+)$", alarm["expr"])

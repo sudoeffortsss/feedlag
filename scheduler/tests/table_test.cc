@@ -1,4 +1,4 @@
-// Each rule of the table on its own. random_run_test.cc then mixes them all.
+// Each rule of the table on its own. sim_test.cc then mixes them all.
 #include "table.h"
 
 #include <gtest/gtest.h>

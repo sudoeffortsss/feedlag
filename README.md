@@ -202,4 +202,5 @@ feed has shown it is accounted for.
 On December 26, 2026 that was 6,976 lines of programs, 10,748 of tests and drills, and 2,092 of
 configuration. Generated files and recordings are not counted.
 
-`make env` and `make ci` run every check there is.
+`make env` and `make ci` run every check but two: `make cluster` needs kwok and kubectl, and
+`make image` needs Docker. GitHub runs those as well.

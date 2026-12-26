@@ -3,7 +3,9 @@
 // The installed gRPC was built without that checker. So the checker does not see how gRPC hands a
 // call from one of its threads to the next, and takes every such step for a race. These lines leave
 // out what gRPC's own code touches, and the code generated for our messages. "top" means only the
-// very function that touches the memory, so what our own functions do is still watched.
+// very function that touches the memory, so two of our own functions are still watched against each
+// other. One of ours against one of theirs is not, because one side that matches is enough. So
+// nothing here notices if we touch a message that gRPC still has in its hands.
 extern "C" const char* __tsan_default_suppressions();
 extern "C" const char* __tsan_default_options();
 

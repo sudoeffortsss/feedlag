@@ -10,7 +10,7 @@ make env
 ```
 
 The first line is only needed once. The second takes a minute and a half and shows that it works. The
-third takes 19 minutes, like the first number below.
+third takes 18 minutes, like the first number below.
 
 It needs MongoDB on this machine. It prints one line: when, what was broken, how many updates were
 caught in it, how many seconds until the last of those was done, and how many updates were lost.

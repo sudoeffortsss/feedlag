@@ -16,7 +16,8 @@ It does not start while an alarm is ringing. If the new version is there to end 
 
     roll.py --despite "WorkersFail UpdatesOverdue" ghcr.io/owner/feedlag@sha256:0123...
 
-Those two count for nothing then. Any other one still takes everything back.
+Those two count for nothing then. Any other one still takes everything back. Only the one about too
+many questions to npm never counts, see monitor/alarms.yml.
 """
 
 from __future__ import annotations
@@ -110,7 +111,7 @@ class Fleet(Protocol):
 
 class Numbers(Protocol):
     def ringing(self) -> list[str]:
-        """The alarms that are on."""
+        """The alarms that are on, without those that say nothing about a version."""
         ...
 
     def done_by(self, pod: str) -> float:

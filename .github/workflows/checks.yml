@@ -1,5 +1,5 @@
-# Every check, on every push. The steps are the Makefile's own, so what fails here fails in the same
-# way on your machine.
+# Every check, on every push to main or to a pull request. The next push stops the run before it. The
+# steps are the Makefile's own, so what fails here fails in the same way on your machine.
 name: checks
 
 on:

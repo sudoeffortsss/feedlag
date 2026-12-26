@@ -7,7 +7,7 @@ One command builds it, one takes it down again.
 | one `t4g.small`, always on | runs the cluster (k3s) and Prometheus |
 | two `t4g.small` spare machines | run the workers. They are cheap because AWS may take them back at any time. The group then starts another one, and it joins by itself |
 | a queue, a table, a bucket | the work to do, the ledger, and every raw line from npm. None of them is on a machine, so losing a machine loses no update |
-| a role for GitHub | what runs on `main` can put out one version with it, and send no other command |
+| a role for GitHub | what runs on `main` can put out one version with it, name alarms that do not count while it does, and send no other command |
 | a budget | a mail when a month has cost more than you wanted |
 | a small function | looks at all this from outside every ten minutes, and mails when something stands still |
 
@@ -130,8 +130,9 @@ is in `release/roll.py`.
 ## Who notices when the main machine dies
 
 The alarms in `monitor/` do not: they run on that machine. They mail nobody either. They turn red on
-Prometheus' own page and stop a release. So every ten minutes a small function that is on none of
-our machines (`src/feedlag/outside.py`) looks at the table and the bucket. It asks four things:
+Prometheus' own page, and all but one of them stop a release. So every ten minutes a small function
+that is on none of our machines (`src/feedlag/outside.py`) looks at the table and the bucket. It asks
+four things:
 
 - How long ago did anybody read npm's feed?
 - How long has an update been due without a worker taking it?
@@ -215,8 +216,8 @@ python -m infra.aws.cost release/tapes/2026-12-26-one-hour.jsonl.gz
 ```
 
 plays an hour of real traffic through all the programs, on a stand-in for AWS, and counts every
-request. A million updates come to $10.70. Of that, $5.14 is one habit: a worker writes one file to S3
-for each update, and S3 charges for every file, however small.
+request. A million updates come to $10.67. Of that, $5.14 is for files written to S3, and $4.75 of it is
+one habit: a worker writes one file for each update, and S3 charges for every file, however small.
 
 Files that several records share were tried and left out again. Records waited up to five seconds for
 each other, and nobody went on before the file was there. Three workers that each ask npm once a

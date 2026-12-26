@@ -67,8 +67,8 @@ jobs:
         with:
           role-to-assume: ${{ vars.RELEASE_ROLE }}
           aws-region: us-east-1
-      # Alarms are only mentioned if somebody named one: a machine that was built before this field
-      # existed would refuse the whole release.
+      # Alarms are only mentioned if somebody named one. AWS refuses a command with a field that its
+      # document (infra/aws/release.tf) does not have, and that document can be older than this file.
       - id: ask
         env:
           DESPITE: ${{ inputs.despite }}

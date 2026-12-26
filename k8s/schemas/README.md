@@ -5,8 +5,8 @@ Ten files out of the folder `v1.37.4-standalone-strict` of
 project makes them from the description that Kubernetes gives of itself. `k8s/test_k8s.py` compares
 ours with them, with the help of kubeconform.
 
-They are here because kubeconform would fetch them again on every new machine, and the server turns
-GitHub's own machines away when it is busy.
+They are here because kubeconform would fetch them again on every new machine, and now and then the
+server turns GitHub's own machines away.
 
 They come under the Apache License 2.0. [LICENSE](LICENSE) is the one of that project, and
 [LICENSE-2.0.txt](LICENSE-2.0.txt) the text that it points to.

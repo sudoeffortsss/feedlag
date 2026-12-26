@@ -82,8 +82,8 @@ provider "aws" {
 """
 NOT_THERE = "-exclude=aws_budgets_budget.month"  # it knows too little about budgets
 
-# Where make keeps the AWS plugin. Without make it would be fetched again each time, all 740 MB, and
-# pytest keeps the folders of the last three runs.
+# Where make keeps the AWS plugin. Without make it would be fetched again each time, 170 MB that
+# unpack to 770, and pytest keeps the folders of the last three runs.
 PLUGINS = Path(os.environ.get("TF_PLUGIN_CACHE_DIR", Path.home() / ".cache/feedlag/tofu/plugins"))
 
 

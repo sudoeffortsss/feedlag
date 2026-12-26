@@ -1,6 +1,7 @@
-# Every check, in one command: make ci
+# Every check but two, in one command: make ci
 #
-# GitHub runs these same targets, one job each. There is no second list of steps to keep in step.
+# GitHub runs these same targets, and `cluster` and `image` as well. There is no second list of steps
+# to keep in step.
 # First time on a new machine: make env
 
 VENV  ?= .venv

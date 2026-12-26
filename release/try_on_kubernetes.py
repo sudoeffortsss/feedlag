@@ -130,7 +130,7 @@ class Cluster:
         (self.home / "kwokctl.yaml").write_text(json.dumps({**about, "options": only_here}))
         (self.home / "stages.yaml").write_text(stages())
         # Without kwok's own controller, because each machine gets one. With the factor 1, a machine
-        # that is silent is noticed after 40 seconds, as anywhere else.
+        # that is silent is noticed after 40 seconds. Kubernetes by itself would wait 50.
         how = [
             "--runtime=binary",
             "--disable=kwok-controller",
