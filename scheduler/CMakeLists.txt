@@ -1,0 +1,50 @@
+cmake_minimum_required(VERSION 3.24)
+project(feedlag_scheduler CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE RelWithDebInfo)
+endif()
+
+# address, undefined or thread: build everything of ours with that checker.
+set(CHECKER "" CACHE STRING "address, undefined or thread")
+if(CHECKER)
+  add_compile_options(-fsanitize=${CHECKER} -fno-omit-frame-pointer -fno-sanitize-recover=all)
+  add_link_options(-fsanitize=${CHECKER})
+endif()
+
+find_package(absl REQUIRED CONFIG)
+
+# Our own warnings, on our own code only.
+add_library(strict INTERFACE)
+target_compile_options(strict INTERFACE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror)
+
+# Everything there is so far. No network yet.
+add_library(core src/change.cc src/table.cc)
+target_include_directories(core PUBLIC src)
+target_link_libraries(core PUBLIC absl::btree absl::flat_hash_set absl::hash
+                           PRIVATE strict)
+
+# Always this exact copy, never one that happens to be installed on the machine.
+include(FetchContent)
+set(FETCHCONTENT_QUIET ON)
+set(FETCHCONTENT_TRY_FIND_PACKAGE_MODE NEVER)
+set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(googletest
+  URL https://github.com/google/googletest/archive/refs/tags/v1.17.0.tar.gz
+  URL_HASH SHA256=65fab701d9829d38cb77c14acdc431d2108bfdbf8979e40eb8ae567edf10b27c)
+FetchContent_MakeAvailable(googletest)
+
+enable_testing()
+include(GoogleTest)
+
+function(add_checks name)
+  add_executable(${name} tests/${name}.cc)
+  target_link_libraries(${name} PRIVATE ${ARGN} GTest::gtest_main strict)
+  gtest_discover_tests(${name} DISCOVERY_MODE PRE_TEST)
+endfunction()
+
+add_checks(table_test core)
