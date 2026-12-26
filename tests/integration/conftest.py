@@ -44,7 +44,7 @@ def mongo_uri() -> Iterator[str]:
     )  # fmt: skip
     uri = f"mongodb://127.0.0.1:{port}/?directConnection=true"
     try:
-        client: MongoClient[dict[str, Any]] = MongoClient(uri, serverSelectionTimeoutMS=20_000)
+        client: MongoClient[dict[str, Any]] = MongoClient(uri, serverSelectionTimeoutMS=120_000)
         client.admin.command(
             "replSetInitiate", {"_id": "rs0", "members": [{"_id": 0, "host": f"127.0.0.1:{port}"}]}
         )

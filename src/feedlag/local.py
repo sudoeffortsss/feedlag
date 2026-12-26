@@ -33,6 +33,7 @@ FIRST_CHECK, CHECK_EVERY = 900.0, 3_600.0
 STARTER = "FEEDLAG_STARTER"  # the process that keeps this one running
 FEED_REQUESTS = 0.25  # of the requests to npm, this many a second are kept for the feed
 PORT_PATIENCE = 10.0  # seconds
+DATABASE_PATIENCE = 300.0  # as long as it is alive; on a very busy machine a minute is not enough
 
 
 class Program:
@@ -201,7 +202,7 @@ def start_database(home: Path, programs: list[Program]) -> str:
     programs.append(database)
     uri = f"mongodb://127.0.0.1:{port}/?directConnection=true"
     client: MongoClient[dict[str, Any]] = MongoClient(uri, serverSelectionTimeoutMS=1_000)
-    ready, give_up = False, time.monotonic() + 60
+    ready, give_up = False, time.monotonic() + DATABASE_PATIENCE
     while not ready:
         if not database.alive and database.lives < 3:
             # One from before had only just begun when we looked for it. By now it has said so.

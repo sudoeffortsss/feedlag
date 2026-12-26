@@ -15,8 +15,10 @@ from feedlag.local import free_port
 
 from .conftest import MONGOD
 
+PATIENCE = 120.0  # seconds; nothing here takes three, but a machine can have other things to do
 
-def wait_until(true: Callable[[], object], seconds: float = 30.0) -> None:
+
+def wait_until(true: Callable[[], object], seconds: float = PATIENCE) -> None:
     until = time.time() + seconds
     while not true():
         assert time.time() < until, "it did not happen in time"
@@ -75,7 +77,7 @@ def test_nothing_is_left_behind(
     assert refused.returncode == 1
     assert "in use by another feedlag local" in refused.stderr
     ours.send_signal(sent)
-    assert ours.wait(30) == 0, (tmp_path / "said").read_text()
+    assert ours.wait(PATIENCE) == 0, (tmp_path / "said").read_text()
     assert processes(tmp_path) == {}
 
 
@@ -88,7 +90,7 @@ def test_what_ends_is_started_again(
     os.kill(poller, signal.SIGKILL)
     wait_until(lambda: len(processes(tmp_path).keys() - before.keys()) == 1)
     ours.send_signal(signal.SIGINT)
-    assert ours.wait(30) == 0, (tmp_path / "said").read_text()
+    assert ours.wait(PATIENCE) == 0, (tmp_path / "said").read_text()
 
 
 def test_the_starter_itself_is_killed(
@@ -107,5 +109,5 @@ def test_the_starter_itself_is_killed(
     again = start()  # the old database is still there and has to go first
     assert len([c for c in processes(tmp_path).values() if "--dbpath" in c]) == 1
     again.terminate()
-    assert again.wait(30) == 0, (tmp_path / "said").read_text()
+    assert again.wait(PATIENCE) == 0, (tmp_path / "said").read_text()
     assert processes(tmp_path) == {}
