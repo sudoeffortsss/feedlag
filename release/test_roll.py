@@ -354,6 +354,14 @@ def test_an_alarm_at_any_point_takes_everyone_back(cluster: Cluster, ring: float
     assert cluster.everything_on(OLD)
 
 
+@pytest.mark.parametrize(("ring", "most"), [(300, 40), (1000, 180)])
+def test_the_way_back_is_short(cluster: Cluster, ring: float, most: float) -> None:
+    """Seconds from the alarm until everything runs the old version: one worker, then all three."""
+    go(cluster, Bell(cluster, rings_at=ring))
+    assert cluster.everything_on(OLD)
+    assert cluster.clock.time - ring < most
+
+
 @pytest.mark.parametrize(("program", "most_new"), [("worker", 1), ("poller", 3), ("status", 3)])
 def test_a_version_that_does_not_start_goes_back(
     cluster: Cluster, program: str, most_new: int
@@ -364,6 +372,8 @@ def test_a_version_that_does_not_start_goes_back(
     assert "still not" in why
     assert cluster.everything_on(OLD)
     assert cluster.most_new == most_new
+    if program == "worker":
+        assert cluster.clock.time < r.START_UP + 40
 
 
 @pytest.mark.parametrize("boot", [0, 40])
