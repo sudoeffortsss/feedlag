@@ -1,0 +1,83 @@
+"""The commands a person types, against a folder with a small ledger in it."""
+
+import signal
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from feedlag import cli, local
+from feedlag.adapters.disk import DiskLedger, DiskQueue
+from feedlag.config import Services, Settings
+from feedlag.ports import State, Update
+
+NOW = 1_800_000_000.0
+STUCK = Update("left-pad", 5, 1_005, False, NOW)
+
+
+@pytest.fixture(autouse=True)
+def leave_the_signals_alone() -> Iterator[None]:
+    before = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT)}
+    yield
+    for s, handler in before.items():
+        signal.signal(s, handler)
+
+
+@pytest.fixture
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    for name, value in local.environment(tmp_path, "mongodb://127.0.0.1:1").items():
+        monkeypatch.setenv(name, value)
+    ledger = DiskLedger(tmp_path)
+    ledger.announce(STUCK, NOW + 20)
+    ledger.start(STUCK, "worker-1", NOW + 20)
+    ledger.note(STUCK, "missing: 404 but the feed does not say deleted", NOW + 20, NOW + 80)
+    ledger.settle(STUCK, State.PARKED, NOW + 80, got_rev=None, reason="missing 16 times")
+    return tmp_path
+
+
+def test_what_was_set_aside(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["parked"]) == 0
+    assert capsys.readouterr().out == "left-pad\t5\tmissing 16 times\n"
+
+
+def test_the_story_of_one_package(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["story", "left-pad"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "left-pad revision 5: parked",
+        "  2027-01-15 08:00:00Z     +0.0 s  seen in the feed",
+        "  2027-01-15 08:00:20Z    +20.0 s  missing: 404 but the feed does not say deleted",
+        "  2027-01-15 08:01:20Z    +80.0 s  parked: missing 16 times",
+    ]
+
+
+def test_putting_one_back(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["retry", "left-pad", "5"]) == 0
+    entry = DiskLedger(home).find("left-pad", 5)
+    assert entry is not None
+    assert (entry.state, DiskQueue(home).counts().held) == (State.OPEN, 1)
+    assert cli.main(["retry", "left-pad", "5"]) == 1  # it is not parked any more
+    assert cli.main(["retry", "nobody", "1"]) == 1
+    assert "nobody 1 is not parked" in capsys.readouterr().err
+    assert DiskQueue(home).counts().held == 1
+
+
+def test_a_missing_setting_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("QUEUE_URL", "TABLE", "BUCKET", "MONGO_URI", "PEOPLE_KEY"):
+        monkeypatch.delenv(f"FEEDLAG_{name}", raising=False)
+    monkeypatch.setenv("FEEDLAG_TABLE", "disk:/nowhere")
+    with pytest.raises(SystemExit, match="FEEDLAG_QUEUE_URL, FEEDLAG_BUCKET"):
+        cli.main(["parked"])
+
+
+def test_the_key_for_peoples_marks_is_made_once(tmp_path: Path) -> None:
+    """With a new key every publisher would look like somebody new."""
+    first, second = (local.environment(tmp_path, "mongodb://x") for _ in range(2))
+    assert first == second
+    assert (tmp_path / "people.key").stat().st_mode & 0o777 == 0o600
+
+
+def test_a_folder_in_place_of_the_cloud_loads_nothing_from_aws(home: Path) -> None:
+    services = Services(Settings.from_env())
+    assert isinstance(services.queue, DiskQueue)
+    assert isinstance(services.ledger, DiskLedger)
+    assert services.queue.hold == 180

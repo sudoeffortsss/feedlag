@@ -1,0 +1,108 @@
+"""The feedlag command.
+
+  feedlag local               run all of it on this machine, and keep it running
+
+  feedlag poll                read the feed
+  feedlag work                finish updates
+  feedlag check               compare everything with npm, and exit with 1 if something is lost
+
+  feedlag parked              what was set aside, and why
+  feedlag retry PACKAGE REV   put one of those back
+  feedlag story PACKAGE       every step of every update of one package
+
+`local` needs nothing but MongoDB on this machine. The others read their settings from the
+environment, see config.py.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import signal
+import sys
+import time
+from pathlib import Path
+
+from prometheus_client import start_http_server
+
+from . import programs
+from .config import Services, Settings
+from .ports import Entry, State
+
+
+def main(argv: list[str] | None = None) -> int:
+    given = _arguments().parse_args(argv)
+    logging.basicConfig(
+        format="%(asctime)s %(name)s %(message)s", level=logging.INFO, stream=sys.stderr
+    )
+    stop: list[bool] = []
+    for sent in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sent, lambda *_: stop.append(True))
+
+    if given.command == "local":
+        from . import local
+
+        return local.run(
+            given.home.expanduser(), stop, workers=given.workers, per_second=given.per_second
+        )
+
+    services = Services(Settings.from_env())
+    match given.command:
+        case "poll" | "work":
+            if services.settings.metrics_port:
+                start_http_server(services.settings.metrics_port)
+            (programs.poll if given.command == "poll" else programs.run_worker)(services, stop)
+        case "check":
+            report = programs.check(services, hours=given.hours)
+            if report.until <= report.since:
+                print("nothing to compare yet: the last ten minutes are always left out")
+            for name, value in report.summary().items():
+                print(f"{name:17} {_time(value) if name in ('since', 'until') else value}")
+            return 1 if report.lost else 0
+        case "parked":
+            for entry in services.ledger.oldest(State.PARKED, 1_000):
+                print(entry.update.package, entry.update.rev, entry.reason, sep="\t")
+        case "retry":
+            if not programs.retry(services, given.package, given.rev):
+                print(f"{given.package} {given.rev} is not parked", file=sys.stderr)
+                return 1
+        case "story":
+            for entry in services.ledger.history(given.package):
+                print(_story(entry))
+    return 0
+
+
+def _story(entry: Entry) -> str:
+    u = entry.update
+    lines = [f"{u.package} revision {u.rev}: {entry.state}"]
+    lines += [f"  {_time(t)}  {t - u.seen_at:+7.1f} s  {event}" for t, event in entry.log]
+    return "\n".join(lines)
+
+
+def _time(t: float) -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%SZ", time.gmtime(t))
+
+
+def _arguments() -> argparse.ArgumentParser:
+    cli = argparse.ArgumentParser(
+        prog="feedlag", description=__doc__, formatter_class=argparse.RawTextHelpFormatter
+    )
+    commands = cli.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    local = commands.add_parser("local")
+    local.add_argument("--home", type=Path, default=Path("~/.feedlag"), help="everything is here")
+    local.add_argument("--workers", type=int, default=2)
+    local.add_argument("--per-second", type=float, default=2.0, help="requests to npm, in total")
+    commands.add_parser("poll")
+    commands.add_parser("work")
+    check = commands.add_parser("check")
+    check.add_argument("--hours", type=float, default=26.0, help="how far back to look")
+    commands.add_parser("parked")
+    retry = commands.add_parser("retry")
+    retry.add_argument("package")
+    retry.add_argument("rev", type=int)
+    commands.add_parser("story").add_argument("package")
+    return cli
+
+
+if __name__ == "__main__":
+    sys.exit(main())

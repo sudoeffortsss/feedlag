@@ -33,6 +33,8 @@ class Report:
     checked_with_npm: int = 0  # packages compared with the feed
     not_finished: int = 0  # of those, behind npm, but the ledger has it as open or parked
     behind_npm: list[tuple[str, int, int]] = field(default_factory=list)  # package, npm's, ours
+    since: float = 0.0  # the stretch of time this is about; both 0 for "everything there is"
+    until: float = 0.0
 
     @property
     def balanced(self) -> bool:
@@ -47,6 +49,8 @@ class Report:
     def summary(self) -> dict[str, Any]:
         counts = {k: v for k, v in vars(self).items() if isinstance(v, int)}
         return {
+            "since": self.since,
+            "until": self.until,
             **counts,
             "lost": self.lost,
             "without_entry": self.without_entry[:EXAMPLES],
@@ -121,10 +125,12 @@ def compare(
     if position is None or not position.trail:
         return Report()
     settled_at, settled_seq = position.trail[0]
-    since = now - min(hours, LONGEST) * 3600
+    since = max(position.watching_since, now - min(hours, LONGEST) * 3600)
     lines = [u for p in raw.pages(since) for u in p if since <= u.seen_at <= settled_at]
     report = _first_book(ledger, {(u.package, u.rev) for u in lines})
-    first = position.began if since <= position.watching_since else settled_seq
-    if lines and since > position.watching_since:
-        first = min(u.seq for u in lines) - 1
+    report.since, report.until = since, max(since, settled_at)
+    if since == position.watching_since:
+        first = position.began
+    else:
+        first = min((u.seq for u in lines), default=settled_seq + 1) - 1
     return second_book(report, npm, ledger, records, first, settled_seq)

@@ -8,11 +8,13 @@ from __future__ import annotations
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from feedlag.adapters import aws as real
+from feedlag.adapters.disk import DiskLedger, DiskQueue, DiskRaw
 from feedlag.adapters.memory import (
     JumpClock,
     MemoryLedger,
@@ -34,10 +36,12 @@ def up(package: str = "left-pad", rev: int = 5, seen_at: float = NOW) -> Update:
 # The ledger
 
 
-@pytest.fixture(params=["memory", "dynamodb"])
-def ledger(request: pytest.FixtureRequest) -> Ledger:
+@pytest.fixture(params=["memory", "disk", "dynamodb"])
+def ledger(request: pytest.FixtureRequest, tmp_path: Path) -> Ledger:
     if request.param == "memory":
         return MemoryLedger()
+    if request.param == "disk":
+        return DiskLedger(tmp_path)
     aws, name = request.getfixturevalue("aws"), request.getfixturevalue("name")
     real.make_tables(aws("sqs"), aws("dynamodb"), aws("s3"), name)
     return real.DynamoLedger(aws("dynamodb"), name)
@@ -247,11 +251,13 @@ class Clockwork:
             time.sleep(seconds + 0.1)
 
 
-@pytest.fixture(params=["memory", "sqs"])
-def queue_and_time(request: pytest.FixtureRequest) -> tuple[Queue, Clockwork]:
+@pytest.fixture(params=["memory", "disk", "sqs"])
+def queue_and_time(request: pytest.FixtureRequest, tmp_path: Path) -> tuple[Queue, Clockwork]:
     if request.param == "memory":
         clock = JumpClock()
         return MemoryQueue(clock, hold=2), Clockwork(clock)
+    if request.param == "disk":
+        return DiskQueue(tmp_path, hold=2), Clockwork(None)
     aws, name = request.getfixturevalue("aws"), request.getfixturevalue("name")
     url = real.make_tables(aws("sqs"), aws("dynamodb"), aws("s3"), name)
     return real.SqsQueue(aws("sqs"), url, hold=2, listen=0), Clockwork(None)
@@ -328,6 +334,34 @@ def test_sqs_refusing_part_of_a_batch(aws: Any, name: str, monkeypatch: Any) -> 
     assert raised.value.left == [up("left-out")]
 
 
+def test_a_receipt_ends_when_somebody_else_gets_the_message(tmp_path: Path) -> None:
+    """A worker that froze and wakes up late must not touch what is now someone else's."""
+    queue = DiskQueue(tmp_path, hold=0.05)
+    queue.put([up()], 0)
+    [old] = queue.take(1)
+    time.sleep(0.1)
+    queue.hold = 60
+    [new] = queue.take(1)
+    queue.later(old, 0)
+    queue.done(old)
+    assert (queue.take(1), queue.counts().held) == ([], 1)
+    queue.done(new)
+    assert queue.counts().held == 0
+
+
+def test_the_folder_can_be_shared_and_opened_again(tmp_path: Path) -> None:
+    one, two = DiskQueue(tmp_path), DiskQueue(tmp_path)
+    one.put([up(f"p{n}") for n in range(200)], 0)
+    with ThreadPoolExecutor(8) as pool:
+        got = [
+            j for jobs in pool.map(lambda n: (one, two)[n % 2].take(10), range(40)) for j in jobs
+        ]
+    assert sorted(j.update.package for j in got) == sorted(f"p{n}" for n in range(200))
+    for job in got[:150]:
+        two.done(job)
+    assert DiskQueue(tmp_path).counts().held == 50
+
+
 # The records
 
 
@@ -388,10 +422,12 @@ def test_twenty_writers_and_fifty_updates(records: Records) -> None:
 # The raw store
 
 
-@pytest.fixture(params=["memory", "s3"])
-def raw(request: pytest.FixtureRequest) -> Raw:
+@pytest.fixture(params=["memory", "disk", "s3"])
+def raw(request: pytest.FixtureRequest, tmp_path: Path) -> Raw:
     if request.param == "memory":
         return MemoryRaw()
+    if request.param == "disk":
+        return DiskRaw(tmp_path)
     aws, name = request.getfixturevalue("aws"), request.getfixturevalue("name")
     real.make_tables(aws("sqs"), aws("dynamodb"), aws("s3"), name)
     return real.S3Raw(aws("s3"), name)

@@ -1,7 +1,7 @@
-"""Settings from the environment, and the real services built from them.
+"""Settings from the environment, and the services built from them.
 
 Every program starts here, so the same image runs on a laptop, in a test and in the cloud. Only
-the environment differs.
+the environment differs. Where a cloud service is named, `disk:/some/folder` means that folder.
 """
 
 from __future__ import annotations
@@ -11,15 +11,16 @@ import socket
 import time
 from dataclasses import dataclass
 from functools import cached_property
+from pathlib import Path
 from typing import Any
 
-import boto3
-from botocore.config import Config
-
-from .adapters.aws import DynamoLedger, S3Raw, SqsQueue
+from .adapters.disk import DiskLedger, DiskQueue, DiskRaw
 from .adapters.mongo import MongoRecords
 from .adapters.npm import DOCUMENTS, FEED, PublicNpm
 from .core.people import People
+from .ports import Ledger, Queue, Raw
+
+DISK = "disk:"
 
 
 class SystemClock:
@@ -32,16 +33,19 @@ class SystemClock:
 
 @dataclass(frozen=True)
 class Settings:
-    queue_url: str
-    table: str
-    bucket: str
+    queue_url: str  # an SQS address, or disk:/folder
+    table: str  # a DynamoDB table, or disk:/folder
+    bucket: str  # an S3 bucket, or disk:/folder
     mongo_uri: str
     people_key: str
     feed: str = FEED
     documents: str = DOCUMENTS
+    per_second: float = 2.0  # requests to npm, all threads of one program together
     name: str = "worker"
+    threads: int = 8
     speed: float = 1.0  # drills run the clock faster: every wait is divided by this
-    hold: int = 180
+    hold: int = 180  # seconds until the queue gives an update to somebody else
+    metrics_port: int = 0  # 0 means: do not serve them
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> Settings:
@@ -61,9 +65,12 @@ class Settings:
             people_key=got["FEEDLAG_PEOPLE_KEY"],
             feed=got.get("FEEDLAG_NPM_FEED", FEED),
             documents=got.get("FEEDLAG_NPM_DOCUMENTS", DOCUMENTS),
+            per_second=float(got.get("FEEDLAG_NPM_PER_SECOND", "2")),
             name=got.get("FEEDLAG_NAME", f"{socket.gethostname()}-{os.getpid()}"),
+            threads=int(got.get("FEEDLAG_THREADS", "8")),
             speed=float(got.get("FEEDLAG_SPEED", "1")),
             hold=int(got.get("FEEDLAG_HOLD", "180")),
+            metrics_port=int(got.get("FEEDLAG_METRICS_PORT", "0")),
         )
 
 
@@ -75,20 +82,36 @@ class Services:
         self.clock = SystemClock()
 
     def _aws(self, service: str) -> Any:
+        import boto3
+        from botocore.config import Config
+
         # The library retries on its own a few times. More threads than connections would queue up.
         config = Config(retries={"mode": "standard", "max_attempts": 5}, max_pool_connections=32)
         return boto3.client(service, config=config)  # type: ignore[call-overload]
 
     @cached_property
-    def queue(self) -> SqsQueue:
-        return SqsQueue(self._aws("sqs"), self.settings.queue_url, hold=self.settings.hold)
+    def queue(self) -> Queue:
+        url, hold = self.settings.queue_url, self.settings.hold
+        if url.startswith(DISK):
+            return DiskQueue(_folder(url), hold=hold)
+        from .adapters.aws import SqsQueue
+
+        return SqsQueue(self._aws("sqs"), url, hold=hold)
 
     @cached_property
-    def ledger(self) -> DynamoLedger:
+    def ledger(self) -> Ledger:
+        if self.settings.table.startswith(DISK):
+            return DiskLedger(_folder(self.settings.table))
+        from .adapters.aws import DynamoLedger
+
         return DynamoLedger(self._aws("dynamodb"), self.settings.table)
 
     @cached_property
-    def raw(self) -> S3Raw:
+    def raw(self) -> Raw:
+        if self.settings.bucket.startswith(DISK):
+            return DiskRaw(_folder(self.settings.bucket))
+        from .adapters.aws import S3Raw
+
         return S3Raw(self._aws("s3"), self.settings.bucket)
 
     @cached_property
@@ -97,8 +120,13 @@ class Services:
 
     @cached_property
     def npm(self) -> PublicNpm:
-        return PublicNpm(self.settings.feed, self.settings.documents)
+        s = self.settings
+        return PublicNpm(s.feed, s.documents, per_second=s.per_second)
 
     @cached_property
     def people(self) -> People:
         return People(self.settings.people_key.encode())
+
+
+def _folder(where: str) -> Path:
+    return Path(where.removeprefix(DISK)).expanduser()

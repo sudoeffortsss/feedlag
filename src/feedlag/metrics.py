@@ -9,11 +9,12 @@ from __future__ import annotations
 from prometheus_client import Counter, Gauge, Histogram
 
 PAGES = Counter("feedlag_pages", "Feed pages read")
-FEED_ERRORS = Counter("feedlag_feed_errors", "Times the feed did not answer")
+FEED_ERRORS = Counter("feedlag_feed_errors", "Pages that could not be finished and are read again")
 LAST_PAGE = Gauge("feedlag_last_page_time_seconds", "When the last feed page was read")
 ANNOUNCED = Counter("feedlag_updates_announced", "Updates taken from the feed")
 LATE = Counter("feedlag_updates_late", "Updates that showed up behind our place in the feed")
 
+REQUESTS = Counter("feedlag_npm_requests", "Requests sent to npm", ["what"])
 ANSWERS = Counter("feedlag_npm_answers", "What npm answered, by meaning", ["kind"])
 NPM_SECONDS = Histogram(
     "feedlag_npm_seconds", "Time to fetch one document", buckets=(0.05, 0.1, 0.25, 0.5, 1, 2, 5, 15)

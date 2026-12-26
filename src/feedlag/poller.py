@@ -43,10 +43,12 @@ class Poller:
         *,
         every: float = 15.0,
         reread_every: float = 300.0,
+        trail_every: float = TRAIL_EVERY,
         first_wait: Callable[[int], float] = waits.before_first,
     ) -> None:
         self.npm, self.queue, self.ledger, self.raw, self.clock = npm, queue, ledger, raw, clock
         self.every, self.reread_every, self.first_wait = every, reread_every, first_wait
+        self.trail_every = trail_every
         self.position = ledger.load_position()
         self._reread_at = -math.inf  # right after a start, look back once
 
@@ -141,7 +143,7 @@ class Poller:
     def _move_to(self, seq: int) -> None:
         assert self.position is not None
         now, trail = self.clock.now(), self.position.trail
-        if not trail or now - trail[-1][0] >= TRAIL_EVERY:
+        if not trail or now - trail[-1][0] >= self.trail_every:
             trail = (*trail, (now, seq))[-TRAIL_LENGTH:]
         moved = replace(self.position, seq=seq, trail=trail)
         if not self.ledger.save_position(moved, self.position):

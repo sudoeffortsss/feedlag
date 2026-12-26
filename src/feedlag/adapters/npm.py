@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import math
+import threading
 import time
 from urllib.parse import quote
 
 import orjson
 import urllib3
 
+from .. import metrics
 from ..core.revision import number
 from ..ports import Page, Reply, Update
 
@@ -16,13 +19,37 @@ DOCUMENTS = "https://registry.npmjs.org"
 WHO = "registry-changes-reader/0.1"
 
 
+QUIET_FOR = 60.0  # after "too many requests", if npm does not say how long
+
+
 class FeedUnavailable(OSError):
     """The feed answered with an error, or not at all."""
 
 
+class Pace:
+    """Evenly spaced turns, shared by all threads of one program. No bursts."""
+
+    def __init__(self, per_second: float) -> None:
+        self._gap, self._next, self._lock = 1 / per_second, 0.0, threading.Lock()
+
+    def wait(self) -> None:
+        with self._lock:
+            mine = max(time.monotonic(), self._next)
+            self._next = mine + self._gap
+        time.sleep(max(0.0, mine - time.monotonic()))
+
+
 class PublicNpm:
-    def __init__(self, feed: str = FEED, documents: str = DOCUMENTS, *, at_once: int = 16) -> None:
+    def __init__(
+        self,
+        feed: str = FEED,
+        documents: str = DOCUMENTS,
+        *,
+        per_second: float = 2.0,
+        at_once: int = 16,
+    ) -> None:
         self.feed, self.documents = feed, documents
+        self._pace, self._quiet_until = Pace(per_second), 0.0
         self.http = urllib3.PoolManager(
             maxsize=at_once,
             headers={"User-Agent": WHO, "Accept": "application/json", "Accept-Encoding": "gzip"},
@@ -52,14 +79,29 @@ class PublicNpm:
         return Page(updates, int(body["last_seq"]))
 
     def document(self, package: str) -> Reply:
-        """The full document. The short form has no revision in it, so it is no use here."""
+        """The full document. The short form has no revision in it, so it is no use here.
+
+        Once npm says "too many requests", nobody in this program asks for a while. They all hear
+        "busy" right here.
+        """
+        left = self._quiet_until - time.monotonic()
+        if left > 0:
+            return Reply(429, b"", str(math.ceil(left)))
+        self._pace.wait()
+        metrics.REQUESTS.labels("document").inc()
         try:
             got = self.http.request("GET", f"{self.documents}/{quote(package, safe='@')}")
         except urllib3.exceptions.HTTPError:
             return Reply(0)
-        return Reply(got.status, got.data, got.headers.get("Retry-After"))
+        wait = got.headers.get("Retry-After")
+        if got.status == 429:
+            asked_for = float(wait) if wait and wait.isdigit() else QUIET_FOR
+            self._quiet_until = time.monotonic() + asked_for
+        return Reply(got.status, got.data, wait)
 
     def _feed(self, query: str) -> dict:  # type: ignore[type-arg]
+        self._pace.wait()
+        metrics.REQUESTS.labels("feed").inc()
         try:
             got = self.http.request("GET", f"{self.feed}?{query}")
         except urllib3.exceptions.HTTPError as error:
