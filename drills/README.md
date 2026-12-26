@@ -49,12 +49,19 @@ Each row is one run. `S` stands for `scheduler/build/plain/scheduler`, our own s
 | The poller killed, 20 times, each time halfway through a page | 432 | 1.3 s | 1.8 s | **0** of 759 | `kill-poller --times 20` | 88c8461 |
 | Our scheduler killed, 20 times | 70 | 1.9 s | 5.1 s | **0** of 759 | `kill-scheduler --times 20 --scheduler S` | 57abf7c |
 | Everything killed at once, 20 times | 89 | 252 s | 362 s | **0** of 1,031 | `kill-everything --times 20` | 6fb1fb6 |
+| The database gone for 120 s | 96 | 146 s | 146 s | **0** of 394 | `stop-database` | 14e2426 |
 | The database gone for 60 s, 20 times in a row | 722 | 828 s | 1,454 s | **0** of 2,433 | `stop-database --times 20 --seconds 60` | f16147f |
 | The disk full for 120 s, 3 times | 35 | 345 s | 472 s | **0** of 730 | `fill-disk --times 3` | 237f7d8 |
+| The network gone for 120 s | 38 | 180 s | 180 s | **0** of 342 | `cut-network` | 7989c2f |
+| npm says 429 for 60 s, 20 times in a row | 1,815 | 1,584 s | 2,209 s | **0** of 2,430 | `npm-busy --times 20 --seconds 60 --speed 4` | 14e2426 |
 | npm says 429 for 60 s, 20 times in a row, with our own scheduler | 264 | 856 s | 1,481 s | **0** of 2,415 | `npm-busy --times 20 --seconds 60 --speed 4 --scheduler S` | 00f0e20 |
 
 Not one record was wrong in any of them. In the fourth one 3 updates were set aside, because three workers
 in a row had died on each of them.
+
+What our own scheduler is good for shows in the last two rows. npm refused 74 questions in one and 73 in
+the other. But with the file as queue, 37 of them were asked after npm had already said "wait", because
+each worker has to find that out for itself. With our scheduler it was 3.
 
 The seconds need some explaining:
 
