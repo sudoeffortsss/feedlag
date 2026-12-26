@@ -11,7 +11,8 @@ never writes down an older copy.
 
 ![The status page: none lost, how many are not finished yet, and two graphs](docs/status-page.png)
 
-The status page at 05:51 that night. The night was two runs, and this is the second one.
+The status page at 07:16 that morning. The night below was two runs, and this is the second one, a
+little later.
 
 ## One night on the real feed
 
@@ -24,6 +25,7 @@ December 26, 2026, on a laptop, with at most two requests to npm a second.
 | Recorded | 20,336 |
 | Taken down | 71 |
 | Replaced by a newer update before we had asked, and that one is recorded | 11 |
+| Kept copies of the 20,407 recorded or taken down, each one opened afterwards | all there |
 | Asked about more than once, because the first answer was no use | 31 |
 | From hearing of an update to having it | half of them in 26 s, 99% in 90 s, the slowest 215 s |
 | The same for a new package, which we leave alone for 400 s | half of them in 402 s, the slowest 496 s |
@@ -33,6 +35,15 @@ In the busiest minute 217 updates came in, and with two requests a second they h
 At two we stopped it and went on with a newer version. For 2 min 51 s nobody listened. The new one
 began at the old place, so what happened in between is here too. The 871 updates heard around that
 time had to wait longer than the table says, one of them for 16 minutes.
+
+## What it saw that night
+
+Counted again with today's rules, 123 of the 12,979 packages did one of the things it looks for. The
+same account had published every version of 25 of them. Within six minutes it was no longer an owner
+of any, and the only owner remaining had published none of them. npm shows who owns a package and
+who published each version, but not that the owners changed. We had also recorded 59 versions, of 29
+packages, that were removed that night, 30 of them less than two days old. npm no longer says who
+published those or whether they run a script on install. We still have it, the publisher as a mark.
 
 ## Run it
 
@@ -50,6 +61,7 @@ npm, at most twice a second. Ctrl-C stops it, and the next start goes on from th
 source ~/.feedlag/env
 .venv/bin/feedlag check            # ask npm again, compare, exit with 1 if something is lost
 .venv/bin/feedlag story left-pad   # every step of every update of one package
+.venv/bin/feedlag kept left-pad    # what it looked like each time we asked
 .venv/bin/feedlag --help
 ```
 
@@ -134,6 +146,11 @@ packages over.
 - npm calls every project that publishes from GitHub "GitHub Actions". Which repository a version was
   built from is not stored here, so a package that is suddenly published from somebody else's
   repository looks the same as before.
+- It compares a version with the ones before it. A new package has none, so one that is bad from its
+  first version looks like any other new one until it is taken down.
+- Owners and removals only show if there is a copy from before. That night 2,351 packages had one.
+- It does not tell good from bad. Six of the packages have an advisory for malicious code, but none
+  of the six names a version that came out that night, so this night cannot say if it would help.
 - There is one poller. If its machine dies, nothing is lost, but nothing new is heard until another
   one starts.
 - On a working day npm is faster than we are. With two requests a second we fetch at most 1.75
