@@ -91,8 +91,12 @@ The commands need the development tools: `make env && . .venv/bin/activate`.
 | Half a minute of real traffic, in which many packages that belong together came out at once: each update handled the moment it is heard | 29 of 74 wrong | `python -m tools.right_away release/tapes/2026-12-25-74-updates.jsonl.gz` |
 | The same traffic through the pipeline | 0 of 74 wrong | the same command |
 | Each message three times, in any order | the records are the same, byte for byte | `pytest tests/unit/test_whole_run.py` |
-| `kill -9` on a worker with an update in its hands, 20 times | 0 of 759 updates lost | `python -m drills kill-worker --times 20` |
-| The same with a worker that takes each message off the queue before the work is done | 28 of 759 lost, so the count does notice | add `--careless` |
+| `kill -9` on a worker with an update in its hands, 20 times, against a simulated npm | 0 of 759 updates lost. Those in its hands were done 180 s later, at most 360 s | `python -m drills kill-worker --times 20` |
+| The same, with workers that take each message off the queue before the work is done | 28 of 759 lost, so the count does notice | add `--careless` |
+| The same, with our own scheduler as the queue | 0 of 760 lost, done 11 s later, at most 34 s. 3 were set aside, because we had killed three workers in a row over each of them | add `--scheduler scheduler/build/plain/scheduler` |
+
+The poller, the database, the network, the disk and everything at once get the same treatment. The
+numbers are in [`drills`](drills/).
 
 ## What the real feed taught
 
@@ -158,6 +162,7 @@ feed has shown it is accounted for.
 | [`src/feedlag/adapters`](src/feedlag/adapters) | SQS, DynamoDB, S3 and MongoDB, and the same things in one folder or in memory. All of them pass the same tests |
 | [`scheduler`](scheduler/) | Our own queue in C++, in place of SQS |
 | [`drills`](drills/) | Breaking it on purpose, and counting |
+| [`tools`](tools/) | Recording real traffic and playing it back. `tools.first_answer` counts how often npm's first answer is the wrong one |
 | [`monitor/alarms.yml`](monitor/alarms.yml) | When somebody should look |
 | [`release`](release/) | How a new version goes out, and comes back by itself |
 | [`k8s`](k8s/), [`infra`](infra/) | Where it runs |
