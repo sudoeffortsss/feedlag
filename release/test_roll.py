@@ -477,10 +477,12 @@ def test_a_version_that_ends_an_alarm_can_get_out(cluster: Cluster) -> None:
     assert cluster.everything_on(NEW)
 
 
-def test_an_alarm_that_nobody_named_still_stops_it(cluster: Cluster) -> None:
-    ringing = Bells(cluster, since={"WorkersFail": 0, "UpdatesOverdue": 0})
+@pytest.mark.parametrize("other", ["UpdatesOverdue", "WorkersFailOften"])
+def test_an_alarm_that_nobody_named_still_stops_it(cluster: Cluster, other: str) -> None:
+    """Also one that begins like the one that somebody did name."""
+    ringing = Bells(cluster, since={"WorkersFail": 0, other: 0})
     end, why = go(cluster, ringing, despite=["WorkersFail"])
-    assert (end, why) == (r.NOT_STARTED, "already in trouble: UpdatesOverdue")
+    assert (end, why) == (r.NOT_STARTED, f"already in trouble: {other}")
     assert cluster.most_new == 0
 
 
@@ -495,6 +497,23 @@ def test_an_alarm_that_nobody_named_still_takes_it_back(cluster: Cluster, ring: 
 def test_silence_cannot_be_left_out(cluster: Cluster) -> None:
     """Naming an alarm is no reason to go on when nobody can say what is ringing."""
     assert go(cluster, Bell(cluster, silent_from=0), despite=["WorkersFail"])[0] == r.NOT_STARTED
+
+
+@pytest.mark.parametrize("names", [[], ["WorkersFail", "UpdatesOverdue"]])
+def test_the_names_get_from_the_command_line_to_the_roll(
+    monkeypatch: pytest.MonkeyPatch, names: list[str]
+) -> None:
+    given: list[Any] = []
+
+    def pretend(*args: Any) -> tuple[str, str]:
+        given.extend(args)
+        return r.DONE, "in words only"
+
+    monkeypatch.setattr(r, "roll", pretend)
+    monkeypatch.setattr("signal.signal", lambda *_: None)
+    monkeypatch.setattr("sys.argv", ["roll.py", "--despite", " ".join(names), NEW])
+    assert r.main() == 0
+    assert (given[3], given[-1]) == (NEW, names)
 
 
 def test_not_being_able_to_ask_counts_as_an_alarm(cluster: Cluster) -> None:
@@ -637,15 +656,20 @@ def ask(folder: Path, *, despite: str = "", refuses: bool = False) -> tuple[bool
     """The step that asks, as it is, with an `aws` of ours. Did it go well, what did it write down,
     and what did it say to AWS?
     """
-    steps = yaml.safe_load(RELEASE.read_text())["jobs"]["roll"]["steps"]
-    [script] = [step["run"] for step in steps if step.get("id") == "ask"]
+    job = yaml.safe_load(RELEASE.read_text())["jobs"]["roll"]
+    [step] = [step for step in job["steps"] if step.get("id") == "ask"]
+    filled_in = {
+        "${{ needs.image.outputs.image }}": NEW,
+        "${{ vars.MAIN_MACHINE }}": "i-1",
+        "${{ inputs.despite }}": despite,
+    }
     answer = "echo 'no such machine' >&2; exit 254" if refuses else "echo command-1"
     (folder / "aws").write_text(f"""#!/bin/bash\nprintf '%s\\0' "$@" > {folder}/said\n{answer}\n""")
     (folder / "aws").chmod(0o755)
     (folder / "output").touch()
     env = {"PATH": f"{folder}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(folder / "output")}
-    env |= {"IMAGE": NEW, "MACHINE": "i-1", "DESPITE": despite}
-    done = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True)
+    env |= {name: filled_in[value] for name, value in (job["env"] | step["env"]).items()}
+    done = subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True)
     said = (folder / "said").read_text().split("\0")
     return done.returncode == 0, (folder / "output").read_text(), said
 
@@ -699,9 +723,10 @@ def test_only_alarms_that_fire_count(prometheus: tuple[r.Prometheus, dict[str, A
             {"labels": {"alertname": "FeedIsQuiet"}, "state": "firing"},
             {"labels": {"alertname": "MaybeSoon"}, "state": "pending"},
             {"labels": {"alertname": "NotOurs", "stops_a_release": "no"}, "state": "firing"},
+            {"labels": {"alertname": "Ours", "stops_a_release": "yes"}, "state": "firing"},
         ]
     }
-    assert real.ringing() == ["FeedIsQuiet"]
+    assert real.ringing() == ["FeedIsQuiet", "Ours"]
 
 
 def test_how_much_one_worker_did(prometheus: tuple[r.Prometheus, dict[str, Any]]) -> None:
