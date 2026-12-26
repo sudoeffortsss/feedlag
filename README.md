@@ -5,27 +5,28 @@ When a version is removed, npm deletes its details. What was recorded here befor
 
 npm says that a package has changed before the details can be fetched. Ask right away and you get
 the copy from before the update, with a friendly 200, or a 404 for a package that was just born. One
-night we asked about 719 updates the moment we heard of them: 269 times it was the older copy, 34
+night we asked about 880 updates the moment we heard of them: 324 times it was the older copy, 42
 times a 404. feedlag knows which revision it is waiting for, asks again until it has that one, and
 never writes down an older copy.
 
 ![The status page: none lost, how many are not finished yet, and two graphs](docs/status-page.png)
 
-The status page at 03:30 that night. The night was two runs, and this is the second one.
+The status page at 04:27 that night. The night was two runs, and this is the second one.
 
 ## One night on the real feed
 
 December 26, 2026, on a laptop, with at most two requests to npm a second.
 
-| | From 00:19 to 03:16, New York time |
+| | From 00:19 to 04:14, New York time |
 |---|---|
-| Updates heard | 10,048, of 7,314 packages |
+| Updates heard | 14,411, of 9,622 packages |
 | Lost, compared with npm afterwards | **0** |
-| Recorded | 9,989 |
-| Taken down | 48 |
-| Replaced by a newer update before we had asked | 11 |
-| From hearing of an update to having it | half of them in 24 s, 99% in 55 s, the slowest 91 s |
-| The same for a new package, which we leave alone for 400 s | half of them in 401 s, the slowest 444 s |
+| Recorded | 14,336 |
+| Taken down | 64 |
+| Replaced by a newer update before we had asked, and that one is recorded | 11 |
+| Asked about more than once, because the first answer was no use | 15 |
+| From hearing of an update to having it | half of them in 25 s, 99% in 90 s, the slowest 215 s |
+| The same for a new package, which we leave alone for 400 s | half of them in 401 s, the slowest 496 s |
 
 At two we stopped it and went on with a newer version. For 2 min 51 s nobody listened. The new one
 began at the old place, so what happened in between is here too. The 871 updates heard around that
@@ -106,16 +107,16 @@ had named, and two kinds were wrong every time:
 
 The made-up packages in the tests had neither, because whoever made them up did not know. With the
 rules corrected, the 4,397 versions of the first run give 1 new publisher where there were 143, and
-1 added script where there were 6. Of the 8,990 versions that came out in the whole night, it named
-9 for a new publisher, a new script or a missing proof of origin. We looked up every one of them in
-npm's own documents, and all 9 are as it says. That is a fact and not a verdict: people do hand
+1 added script where there were 6. Of the 12,886 versions that came out in the whole night, it named
+12 for a new publisher, a new script or a missing proof of origin. We looked up every one of them in
+npm's own documents, and all 12 are as it says. That is a fact and not a verdict: people do hand
 packages over.
 
 ## What it does not do
 
 - npm's feed shows only the last change of each package. If one changes twice before we have looked,
-  nobody sees the revision in between. We look every 15 seconds, and still 107 revisions went by
-  that way that night, next to 10,048 that we heard. What they changed is in the next one, unless
+  nobody sees the revision in between. We look every 15 seconds, and still 125 revisions went by
+  that way that night, next to 14,411 that we heard. What they changed is in the next one, unless
   that took it back. A line that npm writes down late is seen when we look back, within five
   minutes. "None is missing" means every update the feed has shown us.
 - Who published a version, and who owns a package, is stored as a mark made with a secret key and not
@@ -129,6 +130,7 @@ packages over.
 - Catching up takes long. The feed names a package only once, so after a missed day 52,000 packages
   wait to be fetched. Meanwhile 1.5 updates a second keep coming, and we fetch at most 1.75. That
   makes two days of catching up for one day missed. We have worked that out and not tried it.
+- `feedlag local` never throws anything away. That night its folder grew by 50 MB an hour.
 - It has run on a laptop, not on AWS yet. The files for it are here and have been tried against a
   stand-in.
 
@@ -160,7 +162,7 @@ feed has shown it is accounted for.
 | [`release`](release/) | How a new version goes out, and comes back by itself |
 | [`k8s`](k8s/), [`infra`](infra/) | Where it runs |
 
-On December 26, 2026 that was 6,941 lines of programs, 10,570 of tests and drills, and 2,014 of
+On December 26, 2026 that was 6,958 lines of programs, 10,618 of tests and drills, and 2,056 of
 configuration. Generated files and recordings are not counted.
 
 `make env` and `make ci` run every check there is.

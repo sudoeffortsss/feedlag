@@ -4,7 +4,8 @@ The numbers come from watching 400 real updates on 2026-12-24. An older copy was
 within 19 seconds of the moment we saw the announcement. A 404 took between 47 and 388 seconds to
 turn into a document, and all 31 of them were packages at revision 1 or 2, so brand new. Waiting
 longer for those means almost every update needs one question. If the first answer is still not
-the right one, the waits below take over.
+the right one, the waits below take over. On the real feed, from 00:20 to 04:14 on 2026-12-26, they
+were needed for 15 of 14,411 updates, and one older copy was still there after 34 seconds.
 """
 
 from __future__ import annotations
