@@ -118,7 +118,11 @@ def make_worker(services: Services, stop: Sequence[bool]) -> Worker | None:
 
 
 def check(services: Services, *, hours: float) -> books.Report:
-    """Compare both books over the last `hours`, and keep the result for the status page."""
+    """Compare both books over the last `hours`, and keep the result for the status page.
+
+    An update we never heard of is taken in now. It still counts as lost in this report, because
+    until this moment it was.
+    """
     now = services.clock.now()
     with counting(services):
         report = books.compare(
@@ -126,6 +130,12 @@ def check(services: Services, *, hours: float) -> books.Report:
         )
     if report.until > report.since:
         services.ledger.keep_report("books", now, report.summary())
+    if report.never_heard:
+        log.warning("taking in %s updates that we had never heard of", len(report.never_heard))
+        services.raw.keep_page(report.never_heard)
+        services.queue.put(report.never_heard, 0)
+        for update in report.never_heard:
+            services.ledger.announce(update, now)
     return report
 
 

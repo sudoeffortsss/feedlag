@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from itertools import batched
 from typing import Any
 
-from .ports import Ledger, Npm, Raw, Records, State
+from .ports import Ledger, Npm, Raw, Records, State, Update
 
 LONGEST = 30 * 24.0  # hours; the ledger forgets finished lines a few days after that
 EXAMPLES = 20
@@ -33,6 +33,7 @@ class Report:
     checked_with_npm: int = 0  # packages compared with the feed
     not_finished: int = 0  # of those, behind npm, but the ledger has it as open or parked
     behind_npm: list[tuple[str, int, int]] = field(default_factory=list)  # package, npm's, ours
+    never_heard: list[Update] = field(default_factory=list)  # of those, without any line of ours
     since: float = 0.0  # the stretch of time this is about; both 0 for "everything there is"
     until: float = 0.0
 
@@ -55,6 +56,7 @@ class Report:
             "lost": self.lost,
             "without_entry": self.without_entry[:EXAMPLES],
             "behind_npm": self.behind_npm[:EXAMPLES],
+            "never_heard": len(self.never_heard),
         }
 
 
@@ -92,23 +94,24 @@ def second_book(
     A package that changed again after `until` has moved further down the feed, so it does not show
     up here. An update the ledger has as open or parked is not lost either: we know about it.
     """
-    latest: dict[str, int] = {}
+    latest: dict[str, Update] = {}
     place = since
     while place < until:
         page = npm.page(place, 10_000)
         for u in page.updates:
-            if u.seq <= until:
-                latest[u.package] = max(u.rev, latest.get(u.package, 0))
+            if u.seq <= until and (u.package not in latest or latest[u.package].rev < u.rev):
+                latest[u.package] = u
         if not page.updates:
             break
         place = page.last_seq
     for some in batched(latest, 500, strict=False):
         held = records.revisions(some)
-        behind = [(p, latest[p]) for p in some if held.get(p, 0) < latest[p]]
+        behind = [(p, latest[p].rev) for p in some if held.get(p, 0) < latest[p].rev]
         states = ledger.states(behind)
         known = [key for key in behind if states.get(key) in (State.OPEN, State.PARKED)]
         report.not_finished += len(known)
         report.behind_npm += [(p, r, held.get(p, 0)) for p, r in behind if (p, r) not in known]
+        report.never_heard += [latest[p] for p, r in behind if (p, r) not in states]
     report.checked_with_npm = len(latest)
     return report
 

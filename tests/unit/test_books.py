@@ -1,9 +1,14 @@
 """The bookkeeping must find every loss, and must not cry wolf."""
 
+from types import SimpleNamespace
+from typing import cast
+
 import pytest
 
-from feedlag import books
+from feedlag import books, programs
 from feedlag.adapters.memory import JumpClock
+from feedlag.adapters.npm import Pace
+from feedlag.config import Services
 from feedlag.core.people import People
 from feedlag.onebox import OneBox
 from feedlag.poller import Poller
@@ -155,6 +160,24 @@ def test_a_line_the_poller_never_saw_is_found_by_the_second_book(box: OneBox, np
     box.run(START + 6_200)
     assert box.ledger.find("never-seen", 5) is None
     assert live(box).behind_npm == [("never-seen", 5, 0)]
+
+
+def test_what_was_never_heard_is_taken_in_by_the_check(box: OneBox, npm: FakeNpm) -> None:
+    publish(npm, "a", 5, START + 1)
+    publish(npm, "never-seen", 5, START + 2, shown_after=5_000)
+    for n in range(100):
+        publish(npm, f"p{n}", 5, START + 100 + 60 * n)
+    box.run(START + 6_200)
+    del box.records.packages[
+        "a"
+    ]  # heard, finished, and gone from the database: a person has to look
+    services = SimpleNamespace(**vars(box), public_npm=SimpleNamespace(pace=Pace(1)))
+    first = programs.check(cast("Services", services), hours=24)
+    assert (first.lost, [u.package for u in first.never_heard]) == (2, ["never-seen"])
+    box.run(0)
+    second = programs.check(cast("Services", services), hours=24)
+    assert (second.lost, second.never_heard) == (1, [])
+    assert box.ledger.reports("books", 1)[0]["behind_npm"] == [("a", 5, 0)]
 
 
 def test_the_summary_is_small_and_plain(box: OneBox, npm: FakeNpm) -> None:
