@@ -6,6 +6,10 @@ curl -fsSL --retry 5 -o /usr/local/bin/k3s \
 echo "${k3s_checksum}  /usr/local/bin/k3s" | sha256sum --check
 chmod 755 /usr/local/bin/k3s
 
+# Commands from outside go through AWS's own agent. If that asked for its rights before they were
+# there, it would not ask again for half an hour.
+systemctl restart amazon-ssm-agent || true
+
 secret() {
   aws ssm get-parameter --name "/${name}/$1" --with-decryption --query Parameter.Value --output text
 }

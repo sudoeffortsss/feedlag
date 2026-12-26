@@ -6,7 +6,7 @@ ${both}
 
 # The first time, the main machine may still be busy making up the word for joining.
 install -d -m 700 /etc/feedlag
-until secret join-word > /etc/feedlag/join-word 2> /dev/null; do sleep 5; done
+until secret join-word > /etc/feedlag/join-word; do sleep 5; done
 
 cat > /etc/systemd/system/k3s-agent.service <<'FILE'
 [Unit]

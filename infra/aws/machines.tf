@@ -5,7 +5,7 @@ data "aws_vpc" "default" {
   default = true
 }
 
-# The newest Amazon Linux for ARM. Its number changes every few weeks; see ignore_changes below.
+# The newest Amazon Linux for ARM. Its number changes every few days; see ignore_changes below.
 data "aws_ssm_parameter" "linux" {
   name = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64"
 }
@@ -110,6 +110,9 @@ resource "aws_instance" "main" {
       FEEDLAG_TABLE      = aws_dynamodb_table.ledger.name
       FEEDLAG_BUCKET     = aws_s3_bucket.raw.bucket
       AWS_DEFAULT_REGION = var.region
+      # A program asks its machine for the role once, and by default it waits only a second for that.
+      AWS_METADATA_SERVICE_TIMEOUT      = "5"
+      AWS_METADATA_SERVICE_NUM_ATTEMPTS = "5"
     }
   })))
 
@@ -136,6 +139,8 @@ resource "aws_instance" "main" {
   lifecycle {
     ignore_changes = [ami, user_data_base64]
   }
+
+  depends_on = [aws_iam_role_policy.machine] # it uses its rights in the first half minute
 }
 
 resource "aws_launch_template" "worker" {
@@ -166,6 +171,13 @@ resource "aws_launch_template" "worker" {
     resource_type = "instance"
     tags          = { Name = "${var.name}-worker", project = var.name }
   }
+
+  # A new template replaces the workers, and a new Amazon Linux alone is no reason for that.
+  lifecycle {
+    ignore_changes = [image_id]
+  }
+
+  depends_on = [aws_iam_role_policy.machine]
 }
 
 resource "aws_autoscaling_group" "workers" {
@@ -177,11 +189,11 @@ resource "aws_autoscaling_group" "workers" {
   capacity_rebalance  = true # act on the warning, do not wait until the machine has disappeared
 
   # A new main machine has a new address, and the old workers would go on calling the old one. A new
-  # template therefore means new workers, half of them at a time.
+  # template therefore means new workers, and all of them at once: the old ones are of no more use.
   instance_refresh {
     strategy = "Rolling"
     preferences {
-      min_healthy_percentage = 50
+      min_healthy_percentage = 0
     }
   }
 

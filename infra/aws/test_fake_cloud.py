@@ -48,6 +48,7 @@ GIVEN = {
     "alert_email": "someone@example.com",
     "image": "ghcr.io/someone/feedlag@sha256:" + "0123456789" * 6 + "0123",
     "github_subject": TRUSTED,
+    "cpu_credits": "standard",  # the stand-in gives this answer, whatever was asked for
 }
 
 
