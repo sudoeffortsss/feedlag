@@ -1,7 +1,8 @@
 """Settings from the environment, and the services built from them.
 
 Every program starts here, so the same image runs on a laptop, in a test and in the cloud. Only
-the environment differs. Where a cloud service is named, `disk:/some/folder` means that folder.
+the environment differs. Where a cloud service is named, `disk:/some/folder` means that folder, and
+the queue can also be `scheduler://host:port`, our own scheduler.
 """
 
 from __future__ import annotations
@@ -18,9 +19,9 @@ from .adapters.disk import DiskLedger, DiskQueue, DiskRaw
 from .adapters.mongo import MongoRecords
 from .adapters.npm import DOCUMENTS, FEED, PublicNpm
 from .core.people import People
-from .ports import Ledger, Queue, Raw
+from .ports import Ledger, Npm, Queue, Raw
 
-DISK = "disk:"
+DISK, SCHEDULER = "disk:", "scheduler://"
 
 
 class SystemClock:
@@ -33,7 +34,7 @@ class SystemClock:
 
 @dataclass(frozen=True)
 class Settings:
-    queue_url: str  # an SQS address, or disk:/folder
+    queue_url: str  # an SQS address, disk:/folder, or scheduler://host:port
     table: str  # a DynamoDB table, or disk:/folder
     bucket: str  # an S3 bucket, or disk:/folder
     mongo_uri: str
@@ -94,6 +95,10 @@ class Services:
         url, hold = self.settings.queue_url, self.settings.hold
         if url.startswith(DISK):
             return DiskQueue(_folder(url), hold=hold)
+        if url.startswith(SCHEDULER):
+            from .adapters.scheduler import SchedulerQueue
+
+            return SchedulerQueue(url.removeprefix(SCHEDULER), name=self.settings.name)
         from .adapters.aws import SqsQueue
 
         return SqsQueue(self._aws("sqs"), url, hold=hold)
@@ -119,9 +124,15 @@ class Services:
         return MongoRecords(self.settings.mongo_uri)
 
     @cached_property
-    def npm(self) -> PublicNpm:
+    def npm(self) -> Npm:
         s = self.settings
-        return PublicNpm(s.feed, s.documents, per_second=s.per_second)
+        npm = PublicNpm(s.feed, s.documents, per_second=s.per_second)
+        if s.queue_url.startswith(SCHEDULER):
+            from .adapters.scheduler import PoliteNpm, SchedulerQueue
+
+            assert isinstance(self.queue, SchedulerQueue)
+            return PoliteNpm(npm, self.queue)
+        return npm
 
     @cached_property
     def people(self) -> People:
