@@ -7,17 +7,17 @@ VENV  ?= .venv
 PY    := $(VENV)/bin/python
 CACHE ?= $(HOME)/.cache/feedlag
 
-# Our own code, for the tools that need to be told.
-TYPED := src tools drills release
-TESTS := tests release
 TAPES := cases $(wildcard release/tapes/*.jsonl.gz)
 CLOUDS := $(notdir $(patsubst %/main.tf,%,$(wildcard infra/*/main.tf)))
+KINDS ?= plain address undefined thread
+TARGET ?= programs
+IMAGE ?= feedlag
 
 export PYTHONPATH := src:.
 # Provider plugins are large. They are downloaded once and kept outside the repository.
 export TF_PLUGIN_CACHE_DIR := $(CACHE)/tofu/plugins
 
-.PHONY: ci env lock lint types test scheduler replay infra workflows
+.PHONY: ci env lock lint types test scheduler replay infra workflows cluster image
 
 ci: lint types test scheduler replay infra workflows
 
@@ -29,24 +29,27 @@ lint:
 	$(PY) -m ruff format --check .
 	$(PY) -m ruff check .
 
+# What these two look at is in pyproject.toml.
 types:
-	$(PY) -m mypy $(TYPED)
+	$(PY) -m mypy
 
 test:
-	$(PY) -m pytest $(TESTS)
+	$(PY) -m pytest
 
 # Four builds of the C++ scheduler: plain, and one for each kind of mistake the compiler can watch
 # for while the tests run.
 scheduler:
-	@if [ -x scheduler/check.sh ]; then \
-	  for kind in plain address undefined thread; do scheduler/check.sh $$kind || exit 1; done; \
-	else echo "scheduler: SKIPPED, scheduler/check.sh does not exist yet"; fi
+	@for kind in $(KINDS); do \
+	  PYTHON="$(abspath $(PY))" scheduler/check.sh $$kind || exit 1; \
+	done
 
 # The last gate before a release: the same traffic must end in exactly the same records.
 replay:
 	$(PY) -m release.replay check $(TAPES)
 
+# Form and plan of every cloud, without an account. Then AWS is built for real, on a stand-in.
 infra:
+	@test -n "$(CLOUDS)" || { echo "infra: no cloud found"; exit 1; }
 	tofu fmt -check -recursive infra
 	@mkdir -p $(TF_PLUGIN_CACHE_DIR)
 	@for cloud in $(CLOUDS); do \
@@ -55,14 +58,26 @@ infra:
 	    && tofu -chdir=infra/$$cloud validate -no-color \
 	    && tofu -chdir=infra/$$cloud test -no-color || exit 1; \
 	done
+	$(PY) -m pytest infra
 
 workflows:
 	actionlint
+
+# Releases on the real control plane of Kubernetes. Needs kwok and six minutes, so it is not part of
+# `ci`. GitHub does this one and the next with every push.
+cluster:
+	$(PY) -m pytest release/try_on_kubernetes.py
+
+# Needs Docker.
+image:
+	docker build --target $(TARGET) --tag $(IMAGE) .
+	docker run --rm --read-only $(IMAGE) --help
 
 # Pin every package, with the fingerprint of every file, after changing pyproject.toml.
 lock:
 	$(VENV)/bin/pip-compile --quiet --generate-hashes --strip-extras --no-emit-index-url \
 	  --no-header -o release/requirements.txt pyproject.toml
 	$(VENV)/bin/pip-compile --quiet --generate-hashes --strip-extras --no-emit-index-url \
-	  --no-header --extra dev -c release/requirements.txt -o release/requirements-dev.txt \
+	  --no-header --extra dev --extra scheduler -c release/requirements.txt \
+	  -o release/requirements-dev.txt \
 	  pyproject.toml

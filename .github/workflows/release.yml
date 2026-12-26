@@ -1,0 +1,81 @@
+# Put a new version out. It is started by hand and does three things: run every check again, build
+# the image, and ask the main machine to move to it. The machine does the rest, one worker at a time,
+# and goes back by itself if anything looks wrong. See release/roll.py.
+name: release
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+# One at a time, and never stopped halfway.
+concurrency:
+  group: release
+
+jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+    permissions:
+      contents: read
+
+  image:
+    needs: checks
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.push.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make image IMAGE=feedlag
+      - id: push
+        name: Push exactly what was just tried
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          name="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/feedlag:$GITHUB_SHA"
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker tag feedlag "$name"
+          docker push --quiet "$name"
+          # From here on it goes by its fingerprint. A name can be moved to something else.
+          echo "image=$(docker inspect --format '{{index .RepoDigests 0}}' "$name")" >> "$GITHUB_OUTPUT"
+
+  roll:
+    needs: image
+    if: vars.RELEASE_ROLE != '' # until infra/aws has been built there is nothing to put it on
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    environment: production
+    permissions:
+      id-token: write # this job alone can borrow the AWS role
+    env:
+      IMAGE: ${{ needs.image.outputs.image }}
+      MACHINE: ${{ vars.MAIN_MACHINE }}
+    steps:
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.RELEASE_ROLE }}
+          aws-region: us-east-1
+      - id: ask
+        run: |
+          echo "command=$(aws ssm send-command --document-name feedlag-roll --instance-ids "$MACHINE" \
+            --parameters "image=$IMAGE" --query Command.CommandId --output text)" >> "$GITHUB_OUTPUT"
+      - name: Wait until it is over, and show what it said
+        env:
+          COMMAND: ${{ steps.ask.outputs.command }}
+        run: |
+          answer() {
+            aws ssm get-command-invocation --command-id "$COMMAND" --instance-id "$MACHINE" \
+              --query "$1" --output text
+          }
+          status=Pending
+          while [[ $status =~ ^(Pending|InProgress|Delayed)$ ]]; do
+            sleep 15
+            status=$(answer Status)
+          done
+          answer '[StandardOutputContent, StandardErrorContent]'
+          [ "$status" = Success ]
