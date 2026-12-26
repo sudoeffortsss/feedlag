@@ -75,9 +75,12 @@ jobs:
           there=$(kubectl get service prometheus --output jsonpath='{.spec.clusterIP}')
           python3 /opt/feedlag/release/roll.py --prometheus "http://$there:9090" busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5 | tee /dev/stderr | grep 'went back: '
           free -m; ps -eo rss,args --sort=-rss | head -11 | cut -c1-120
-      - if: failure()
+      - if: failure() || cancelled() # when the twenty minutes are over, GitHub cancels the job
         run: |
-          tail -5 log.txt; sudo journalctl --unit k3s --no-pager --lines 60
-          # With sudo, because only root may read the way in until the start script is through.
-          sudo kubectl --namespace feedlag get pods,events --output wide
-          sudo kubectl --namespace feedlag logs --selector program --prefix --tail 20
+          grep -v '" 200 -$' log.txt | tail -20; sudo journalctl --unit k3s --no-pager --lines 60
+          # With sudo, because only root may read the way in until the start script is through. In all
+          # namespaces, because the programs of k3s are in one of their own.
+          sudo kubectl get pods,events --all-namespaces --output wide
+          # A program that never started has no log. Without the last word kubectl would end there.
+          sudo kubectl --namespace feedlag logs --selector program --prefix --tail 20 --ignore-errors
+          exit 1 # `gh run view --log-failed` leaves out every step that went well
