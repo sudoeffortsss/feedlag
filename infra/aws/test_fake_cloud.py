@@ -283,8 +283,10 @@ def test_the_look_from_outside(cloud: Cloud, role: Any, monkeypatch: Any, capsys
 def test_the_packed_look_has_all_it_needs(cloud: Cloud) -> None:
     """Except boto3, which AWS adds, and orjson, which is there but for another processor."""
     code = """if True:
-        import sys; sys.path.append("build/outside.zip"); import feedlag.outside
-        assert "outside.zip" in feedlag.outside.__file__ and "pymongo" not in sys.modules"""
+        import orjson, sys; sys.path.insert(0, "build/outside.zip")
+        import feedlag.outside, prometheus_client
+        assert "outside.zip" in feedlag.outside.__file__ and "pymongo" not in sys.modules
+        assert "outside.zip" in prometheus_client.__file__"""
     subprocess.run([sys.executable, "-I", "-c", code], cwd=cloud.folder / "infra/aws", check=True)
 
 
