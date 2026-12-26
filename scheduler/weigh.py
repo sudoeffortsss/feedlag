@@ -24,6 +24,7 @@ import grpc
 
 from feedlag.adapters import scheduler_pb2 as api
 from feedlag.adapters.scheduler import SchedulerQueue
+from feedlag.ports import Update
 
 from .processes import COMMAND, Scheduler
 
@@ -92,10 +93,11 @@ def run_through(address: str, many: int) -> None:
 
 
 def longest_silence(queue: SchedulerQueue, over: threading.Event, found: list[float]) -> None:
-    """Asks all the time and remembers the longest wait for an answer."""
+    """Hands in something that is there already, over and over. How long does each answer take?"""
+    known = Update(next(names(1)), 7, 119_000_000, False, 1.8e9)
     while not over.is_set():
         started = time.monotonic()
-        queue.look()
+        queue.put([known], 25 * 3_600)
         found.append(time.monotonic() - started)
 
 
@@ -139,7 +141,7 @@ def main() -> None:
         watcher.start()
         hand_in(scheduler.address, names(many), 12)
         hand_in(scheduler.address, [next(names(1))], 6)
-        queue.look()
+        time.sleep(1)
         over.set()
         watcher.join()
         found["longest wait for an answer meanwhile"] = max(waits)
