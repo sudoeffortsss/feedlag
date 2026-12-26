@@ -9,6 +9,7 @@ spare ones that AWS may take back at any moment, so this happens.
 | `poller.yaml` | one poller | `Recreate`: the old one is gone before the new one starts, so there are never two |
 | `worker.yaml` | three workers | a Deployment, because a StatefulSet does not replace a pod whose machine has vanished |
 | `check.yaml` | once a day, both books against npm | no second attempt: a failure is something a person has to see |
+| `status.yaml` | the page that shows how it is going | it only reads, so nothing depends on it |
 | `prometheus.yaml` | the numbers and the alarms | it asks Kubernetes which pods exist, so a replaced worker needs no new settings |
 | `put.sh` | puts all of it on a cluster | never changes which version runs; `release/roll.py` does that for all programs together, one worker first |
 

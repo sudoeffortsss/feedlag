@@ -1,0 +1,63 @@
+# The page that shows how it is going, and the numbers the alarms are made of. If it is down, nothing
+# else is affected: it only reads the ledger.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: status
+  namespace: feedlag
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {program: status}
+  template:
+    metadata:
+      labels: {program: status}
+    spec:
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - {key: node-role.kubernetes.io/control-plane, operator: Exists}
+      tolerations: # see poller.yaml
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: status
+          image: feedlag
+          args: [status]
+          envFrom:
+            - configMapRef: {name: feedlag}
+            - secretRef: {name: feedlag}
+          env:
+            - {name: FEEDLAG_STATUS_PORT, value: "8080"}
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /healthy, port: http}
+          livenessProbe:
+            httpGet: {path: /healthy, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: status, namespace: feedlag}
+spec:
+  selector: {program: status}
+  ports:
+    - {name: http, port: 80, targetPort: http}

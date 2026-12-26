@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 import yaml
 
-from feedlag import config
+from feedlag import cli, config
 from release import roll
 
 HERE = Path(__file__).parent
@@ -51,6 +51,25 @@ def test_every_file_is_what_kubernetes_expects() -> None:
     assert done.returncode == 0, done.stdout + done.stderr
 
 
+def test_the_commands_exist() -> None:
+    for program in ("poller", "worker", "check", "status"):
+        [container] = pods()[program]["containers"]
+        cli._arguments().parse_args(container["args"])  # argparse exits if it does not know one
+
+
+def test_a_service_finds_its_program() -> None:
+    labels = {
+        x["spec"]["template"]["metadata"]["labels"]["program"]
+        for x in THINGS
+        if x["kind"] == "Deployment"
+    }
+    for service in (x for x in THINGS if x["kind"] == "Service"):
+        program = service["spec"]["selector"]["program"]
+        assert program in labels
+        ports = {p["name"] for c in pods()[program]["containers"] for p in c["ports"]}
+        assert {p["targetPort"] for p in service["spec"]["ports"]} <= ports
+
+
 def test_two_pollers_never_overlap() -> None:
     spec = named("Deployment", "poller")["spec"]
     assert (spec["replicas"], spec["strategy"]) == (1, {"type": "Recreate"})
@@ -72,7 +91,7 @@ def test_a_worker_can_finish_before_its_machine_is_taken_away() -> None:
 def test_the_settings_are_ones_the_programs_read() -> None:
     """A misspelt name would be ignored without a word, and the default used instead."""
     known = set(re.findall(r'"(FEEDLAG_\w+)"', Path(config.__file__).read_text()))
-    for program in ("poller", "worker", "check"):
+    for program in ("poller", "worker", "check", "status"):
         assert settings(program).keys() <= known, program
 
 
@@ -111,13 +130,13 @@ def test_the_first_time_it_wants_to_know_the_version(tmp_path: Path) -> None:
     code, sent = put(tmp_path, "", IMAGE)
     assert code == 0
     assert "image: feedlag\n" not in sent
-    assert sent.count(f"image: {IMAGE}\n") == 3
+    assert sent.count(f"image: {IMAGE}\n") == 4
 
 
 def test_later_it_keeps_the_version_that_runs(tmp_path: Path) -> None:
     code, sent = put(tmp_path, "running@sha256:1 ", IMAGE)
     assert code == 0
-    assert sent.count("image: running@sha256:1\n") == 3
+    assert sent.count("image: running@sha256:1\n") == 4
     assert IMAGE not in sent
 
 
