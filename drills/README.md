@@ -6,7 +6,7 @@ working, waits until it has recovered, and then counts what is missing.
 ```bash
 make env                                              # once
 .venv/bin/python -m drills kill-worker --speed 10     # a minute and a half, to see it work
-.venv/bin/python -m drills kill-worker --times 20     # a quarter of an hour, like the numbers below
+.venv/bin/python -m drills kill-worker --times 20     # 19 minutes, like the first number below
 ```
 
 It needs MongoDB on this machine. It prints one line: when, what was broken, how many updates were
@@ -31,6 +31,42 @@ was given. To see what a real power cut does, the machine itself has to go.
 The pipeline that gets broken is always one of its own, started for this and thrown away afterwards.
 If the settings of a running one are in the environment (`source ~/.feedlag/env`), the result is also
 written into its ledger, and its status page shows it.
+
+## What came out
+
+On 26 December 2026, on one Mac with three workers. npm is the made-up one, except in the third row.
+Each row is one run. `S` stands for `scheduler/build/plain/scheduler`, our own scheduler, and `T` for
+`release/tapes/2026-12-26-one-hour.jsonl.gz`.
+
+| What was done to it | Caught in it | Done after, typically | At most | Lost | `python -m drills …` | Commit |
+|---|---|---|---|---|---|---|
+| A worker killed, 20 times | 28 | 180 s | 360 s | **0** of 759 | `kill-worker --times 20` | bc44965 |
+| The same, with workers that are known to lose updates | 27 | never | never | **28** of 759 | `kill-worker --times 20 --careless` | 6cf4b35 |
+| The same, with recorded npm traffic | 19 | 181 s | 360 s | **0** of 354 | `kill-worker --times 20 --tape T` | c7bf86b |
+| The same, with our own scheduler as the queue | 30 | 10.9 s | 34 s | **0** of 760 | `kill-worker --times 20 --scheduler S` | 75ba033 |
+| A worker frozen for 200 s, 20 times | 55 | 180 s | 181 s | **0** of 6,363 | `freeze-worker --times 20 --speed 4 --aws` | 22a0861 |
+| A worker frozen for 30 s, 20 times, with our own scheduler | 90 | 11.5 s | 14.1 s | **0** of 1,588 | `freeze-worker --times 20 --scheduler S --aws` | 280139a |
+| The poller killed, 20 times, each time halfway through a page | 432 | 1.3 s | 1.8 s | **0** of 759 | `kill-poller --times 20` | 88c8461 |
+| Our scheduler killed, 20 times | 70 | 1.9 s | 5.1 s | **0** of 759 | `kill-scheduler --times 20 --scheduler S` | 57abf7c |
+| Everything killed at once, 20 times | 89 | 252 s | 362 s | **0** of 1,031 | `kill-everything --times 20` | 6fb1fb6 |
+| The database gone for 60 s, 20 times in a row | 722 | 828 s | 1,454 s | **0** of 2,433 | `stop-database --times 20 --seconds 60` | f16147f |
+| The disk full for 120 s, 3 times | 35 | 345 s | 472 s | **0** of 730 | `fill-disk --times 3` | 237f7d8 |
+| npm says 429 for 60 s, 20 times in a row, with our own scheduler | 264 | 856 s | 1,481 s | **0** of 2,415 | `npm-busy --times 20 --seconds 60 --speed 4 --scheduler S` | 00f0e20 |
+
+Not one record was wrong in any of them. In the fourth one 3 updates were set aside, because three workers
+in a row had died on each of them.
+
+The seconds need some explaining:
+
+- They run from the damage until the last update caught in it was done. For the poller, until it was
+  reading again. For the scheduler, until it answered again.
+- What a dead worker had in its hands waits until the queue gives it to somebody else. SQS and the file
+  here take 180 seconds for that. Our own scheduler expects a sign of life, and gives up on a worker
+  after 10.
+- "In a row" means 2 to 10 seconds between one outage and the next. That is trouble without an end,
+  and what was caught early has to wait for the end of it.
+- At `--speed 4`, a second on the wall counts as four. Starting a program takes as long as ever, so
+  everything that gets killed was killed at the real speed.
 
 ## What runs
 
