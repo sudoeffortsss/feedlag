@@ -74,4 +74,7 @@ ignore_errors = true
 testpaths = ["tests", "release", "drills", "k8s", "monitor", "analysis"]
 pythonpath = [".", "src"]
 addopts = "-q --strict-markers"
+# One that hangs ends the run after ten minutes, and says where it was.
+faulthandler_timeout = 600
+faulthandler_exit_on_timeout = true
 markers = ["needs_mongod: starts a private mongod on a free port"]
