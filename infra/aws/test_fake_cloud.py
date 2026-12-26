@@ -334,6 +334,42 @@ def test_what_a_release_may_say(cloud: Cloud) -> None:
             assert not re.search(asked[name]["allowedPattern"], value + more)
 
 
+def on_the_machine(cloud: Cloud, folder: Path, despite: str, flock: str = "") -> tuple[int, str]:
+    """The commands of a release as the machine gets them, run for real. How did it end, and what
+    was roll.py given? Only the programs they call are ours, and two folders.
+    """
+    document = json.loads(cloud.client("ssm").get_document(Name="feedlag-roll")["Content"])
+    [step] = document["mainSteps"]
+    script = "\n".join(step["inputs"]["runCommand"])
+    for blank, value in {"despite": despite, "image": GIVEN["image"]}.items():
+        script = script.replace("{{ " + blank + " }}", value)
+    for place in ("/usr/local/bin", "/run"):
+        script = script.replace(place, str(folder))
+    said = folder / "said"
+    said.touch()
+    programs = {
+        "flock": flock,
+        "kubectl": "echo 10.43.0.9",
+        "python3": f"""printf '%s|' "$@" > {said}""",
+    }
+    for name, does in programs.items():
+        (folder / name).write_text(f"#!/bin/bash\n{does}\n")
+        (folder / name).chmod(0o755)
+    return subprocess.run(["sh", "-c", script]).returncode, said.read_text()
+
+
+@pytest.mark.parametrize("despite", ["", "WorkersFail UpdatesOverdue"])
+def test_the_machine_passes_on_what_it_was_told(cloud: Cloud, tmp_path: Path, despite: str) -> None:
+    """Without the quotes, no name at all would take the image for one, on every release."""
+    ours = "/opt/feedlag/release/roll.py|--prometheus|http://10.43.0.9:9090|--despite"
+    assert on_the_machine(cloud, tmp_path, despite) == (0, f"{ours}|{despite}|{GIVEN['image']}|")
+
+
+def test_a_second_release_has_to_wait(cloud: Cloud, tmp_path: Path) -> None:
+    """It would take the first for one that never finished, and put everything back."""
+    assert on_the_machine(cloud, tmp_path, "", flock="exit 1") == (1, "")
+
+
 def start_scripts(cloud: Cloud) -> dict[str, str]:
     ec2 = cloud.client("ec2")
     main = ec2.describe_instance_attribute(
