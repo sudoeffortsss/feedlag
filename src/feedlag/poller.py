@@ -8,11 +8,13 @@ the next start reads some lines again. It never skips any.
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 
 from . import metrics
 from .core import waits
-from .ports import Clock, Ledger, Npm, Page, Position, Queue, Raw, Update
+from .ports import Clock, Ledger, NotQueued, Npm, Page, Position, Queue, Raw, Update
 
 log = logging.getLogger("feedlag.poller")
 
@@ -46,28 +48,28 @@ class Poller:
         self.npm, self.queue, self.ledger, self.raw, self.clock = npm, queue, ledger, raw, clock
         self.every, self.reread_every, self.first_wait = every, reread_every, first_wait
         self.position = ledger.load_position()
-        self._reread_at = 0.0  # right after a start, look back once
+        self._reread_at = -math.inf  # right after a start, look back once
 
-    def step(self) -> int:
-        """Read one page forward. Returns how many updates were new to us."""
+    def step(self) -> bool:
+        """Read one page forward. True if it was full, so there is probably more right away."""
         if self.position is None:
             self._begin()
-            return 0
+            return False
         page = self.npm.page(self.position.seq, PAGE)
         if not page.updates:
             self._check_feed_is_ahead(self.position.seq)
-        new = self._take_in(page.updates)
+        self._take_in(page.updates)
         if page.last_seq > self.position.seq:
             self._move_to(page.last_seq)
         metrics.LAST_PAGE.set(self.clock.now())
         metrics.PAGES.inc()
-        return new
+        return len(page.updates) >= PAGE
 
     def reread(self) -> int:
         """Read the last ten minutes again.
 
-        Some lines appear behind a place we have already passed: 100 of 17,012 in one night. If a
-        line there has no ledger entry, it is one of those.
+        Some lines appear behind a place we have already passed: 11 of 2,035 in the 35 minutes we
+        watched for them. If a line there has no ledger entry, it is one of those.
         """
         if self.position is None or not self.position.trail:
             return 0
@@ -84,17 +86,17 @@ class Poller:
 
     def run_once(self) -> bool:
         """One turn of the loop. True if there is probably more to read right away."""
-        new = self.step()
+        more = self.step()
         now = self.clock.now()
-        if now >= self._reread_at:
+        if abs(now - self._reread_at) >= self.reread_every:  # abs: the clock may be set back
             self.reread()
-            self._reread_at = now + self.reread_every
-        return new >= PAGE
+            self._reread_at = now
+        return more
 
     def _begin(self) -> None:
         head = self.npm.head()
         now = self.clock.now()
-        start = Position(head, watching_since=now, trail=((now, head),))
+        start = Position(head, watching_since=now, trail=((now, head),), began=head)
         if not self.ledger.save_position(start, None):
             raise SomeoneElseIsReading("a place was saved while we were starting")
         self.position = start
@@ -113,17 +115,27 @@ class Poller:
     def _take_in(self, updates: Sequence[Update]) -> int:
         known = self.ledger.known(updates)
         fresh = [u for u in updates if (u.package, u.rev) not in known]
-        if fresh:
-            self.raw.keep_page(fresh)
-            by_wait: dict[float, list[Update]] = {}
-            for update in fresh:
-                by_wait.setdefault(self.first_wait(update.rev), []).append(update)
-            for wait, some in by_wait.items():
+        if not fresh:
+            return 0
+        self.raw.keep_page(fresh)
+        by_wait: dict[float, list[Update]] = {}
+        for update in fresh:
+            by_wait.setdefault(self.first_wait(update.rev), []).append(update)
+        refused: list[Update] = []
+        for wait, some in by_wait.items():
+            try:
                 self.queue.put(some, wait)
-            for wait, some in by_wait.items():
-                for update in some:
+            except NotQueued as error:
+                refused += error.left
+        for wait, some in by_wait.items():
+            for update in some:
+                if update not in refused:
                     self.ledger.announce(update, update.seen_at + wait)
-            metrics.ANNOUNCED.inc(len(fresh))
+        metrics.ANNOUNCED.inc(len(fresh) - len(refused))
+        if refused:
+            # The rest have their line now, so the next turn reads this page again and queues only
+            # these.
+            raise NotQueued(refused)
         return len(fresh)
 
     def _move_to(self, seq: int) -> None:
@@ -131,24 +143,31 @@ class Poller:
         now, trail = self.clock.now(), self.position.trail
         if not trail or now - trail[-1][0] >= TRAIL_EVERY:
             trail = (*trail, (now, seq))[-TRAIL_LENGTH:]
-        moved = Position(seq, self.position.watching_since, trail)
+        moved = replace(self.position, seq=seq, trail=trail)
         if not self.ledger.save_position(moved, self.position):
             raise SomeoneElseIsReading(f"our place was {self.position.seq}")
         self.position = moved
 
 
 def follow(poller: Poller, stop: Sequence[bool]) -> None:
-    """Keep reading until `stop` is no longer empty. If npm is down we wait; we do not exit."""
+    """Keep reading until `stop` is no longer empty.
+
+    If npm or one of our own services is down we wait and read the same page again. Only the two
+    things a person has to look at end the program.
+    """
     while not stop:
         started = poller.clock.now()
         try:
             more = poller.run_once()
-        except (OSError, ConnectionError) as error:
+        except (FeedWentBackwards, SomeoneElseIsReading):
+            raise
+        except Exception as error:
             metrics.FEED_ERRORS.inc()
-            log.warning("the feed did not answer: %s", error)
+            log.warning("could not finish this page, will read it again: %r", error)
             more = False
         if not more:
-            poller.clock.sleep(max(0.0, poller.every - (poller.clock.now() - started)))
+            spent = max(0.0, poller.clock.now() - started)  # below 0 if the clock was set back
+            poller.clock.sleep(max(0.0, poller.every - spent))
 
 
 __all__ = ["FeedWentBackwards", "Page", "Poller", "SomeoneElseIsReading", "follow"]

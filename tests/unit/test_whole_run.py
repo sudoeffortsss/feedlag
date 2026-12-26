@@ -76,6 +76,8 @@ def test_both_books_balance(seed: int) -> None:
     books.second_book(report, npm, box.ledger, box.records, 1_003, position.seq)
     assert report.lost == 0, report
     assert report.checked_with_npm > 20
+    kept = {(package, rev) for package, rev in box.raw.kept_records}
+    assert {(p, r["rev"]) for p, r in box.records.packages.items()} <= kept
 
 
 @pytest.mark.parametrize("seed", range(5))

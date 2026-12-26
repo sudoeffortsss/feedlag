@@ -153,6 +153,11 @@ def test_retry_after(given_: str, expected: float | None) -> None:
     assert got.retry_after == expected
 
 
+def test_npm_being_busy_never_counts_against_a_package() -> None:
+    busy = Answer(Kind.BUSY)
+    assert [waits.before_next(busy, n) for n in (1, 2, 5, 90)] == [30, 60, 900, 900]
+
+
 def test_waits_grow_and_then_stop() -> None:
     older, missing = Answer(Kind.OLDER), Answer(Kind.MISSING)
     assert [waits.before_next(older, n) for n in (1, 2, 3)] == [5, 10, 20]

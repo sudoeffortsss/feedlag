@@ -55,6 +55,9 @@ class State(StrEnum):
     PARKED = "parked"  # set aside, with the reason
 
 
+PUT_BACK = "put back by hand"
+
+
 @dataclass
 class Entry:
     """One line of the ledger: what happened to one update so far."""
@@ -64,11 +67,58 @@ class Entry:
     tries: int = 0  # questions npm answered without giving us the document
     deaths: int = 0  # workers that took it and never came back
     held_by: str = ""  # the worker that has it right now
+    held_until: float = 0.0  # after this the queue gives it to someone else
     got_rev: int | None = None
     reason: str = ""
     next_at: float = 0.0
     settled_at: float | None = None
     log: list[tuple[float, str]] = field(default_factory=list)
+
+    def times(self, event: str) -> int:
+        """How often this happened, counting from the start or from when it was last put back."""
+        found = 0
+        for _, line in reversed(self.log):
+            if line == PUT_BACK:
+                break
+            found += line.startswith(event)
+        return found
+
+    # What may happen to a line. The in-memory ledger and the one on disk both go through these. The
+    # one on DynamoDB says the same in DynamoDB's own language, and runs the same tests.
+
+    def start(self, who: str, now: float, hold: float) -> None:
+        if self.state is not State.OPEN:
+            return
+        if self.held_by and now >= self.held_until:
+            self.deaths += 1
+            self.log.append((now, f"{self.held_by} never came back"))
+        self.held_by, self.held_until = who, now + hold
+
+    def sign_off(self, event: str, now: float, next_at: float, tries: int) -> None:
+        if self.state is State.OPEN:
+            self.held_by, self.held_until, self.next_at = "", 0.0, next_at
+            self.tries += tries
+            self.log.append((now, event))
+
+    def settle(self, state: State, now: float, got_rev: int | None, reason: str) -> bool:
+        if self.state is not State.OPEN:
+            return False
+        self.state, self.got_rev, self.reason, self.settled_at = state, got_rev, reason, now
+        self.held_by, self.held_until = "", 0.0
+        self.log.append((now, ending(state, got_rev, reason)))
+        return True
+
+    def reopen(self, now: float) -> bool:
+        if self.state is not State.PARKED:
+            return False
+        self.state, self.tries, self.deaths, self.settled_at = State.OPEN, 0, 0, None
+        self.reason, self.next_at = "", now
+        self.log.append((now, PUT_BACK))
+        return True
+
+
+def ending(state: State, got_rev: int | None, reason: str) -> str:
+    return f"{state.value}: {reason}" if reason else f"{state.value} at revision {got_rev}"
 
 
 @dataclass(frozen=True)
@@ -77,8 +127,24 @@ class Counts:
     held: int  # with a worker, or put back until later
 
 
+class NotQueued(OSError):
+    """The queue refused some of a batch. `left` says which ones. The others are on it."""
+
+    def __init__(self, left: Sequence[Update]) -> None:
+        super().__init__(f"the queue refused {len(left)} messages")
+        self.left = list(left)
+
+
 class Queue(Protocol):
-    def put(self, updates: Sequence[Update], wait: float) -> None: ...
+    @property
+    def hold(self) -> float:
+        """Seconds a job belongs to whoever took it. After that somebody else may get it."""
+        ...
+
+    def put(self, updates: Sequence[Update], wait: float) -> None:
+        """They can be taken once `wait` has passed. Raises NotQueued if some were refused."""
+        ...
+
     def take(self, most: int) -> list[Job]: ...
     def done(self, job: Job) -> None: ...
     def later(self, job: Job, wait: float) -> None: ...
@@ -90,6 +156,10 @@ class Ledger(Protocol):
         """Which of these already have a line, as (package, rev)."""
         ...
 
+    def states(self, keys: Sequence[tuple[str, int]]) -> dict[tuple[str, int], State]:
+        """Where each of these (package, rev) stands. Those without a line are left out."""
+        ...
+
     def announce(self, update: Update, next_at: float) -> bool:
         """Open a line for this update. False if there already is one."""
         ...
@@ -99,15 +169,20 @@ class Ledger(Protocol):
         """Every line for one package, oldest revision first."""
         ...
 
-    def start(self, update: Update, who: str, now: float) -> Entry:
-        """Write down who is working on it. If the last one never signed off, that is a death.
+    def start(self, update: Update, who: str, now: float, hold: float = 0.0) -> Entry:
+        """Write down who is working on it, and for how long it is theirs.
 
-        Opens a line if there is none. A line that is already closed is returned unchanged.
+        If the one before never signed off and their time is up, that is a death. If their time is
+        not up yet, this is a second copy of the same message, and nobody died. Opens a line if
+        there is none. A line that is already closed is returned unchanged.
         """
         ...
 
     def note(self, update: Update, event: str, now: float, next_at: float) -> None:
-        """npm did not have it yet. Counts one try and signs the worker off."""
+        """npm did not have it yet. Counts one try and signs the worker off.
+
+        Does nothing if the line is closed: another copy of the message got there first.
+        """
         ...
 
     def release(self, update: Update, event: str, now: float, next_at: float) -> None:
@@ -144,6 +219,7 @@ class Position:
     seq: int
     watching_since: float
     trail: tuple[tuple[float, int], ...] = ()  # (time, seq), oldest first
+    began: int = 0  # where in the feed we started
 
 
 class Records(Protocol):
@@ -164,7 +240,9 @@ class Records(Protocol):
 class Raw(Protocol):
     def keep_page(self, updates: Sequence[Update]) -> None: ...
     def keep_record(self, update: Update, record: Record) -> None: ...
-    def pages(self) -> Iterable[list[Update]]: ...
+    def pages(self, since: float = 0.0) -> Iterable[list[Update]]:
+        """What was kept at `since` or later, by the hour."""
+        ...
 
 
 class Npm(Protocol):

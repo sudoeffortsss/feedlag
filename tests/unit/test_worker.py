@@ -1,12 +1,15 @@
 """One update from start to end, and everything that can go wrong on the way."""
 
+import threading
+
 import pytest
 
-from feedlag.adapters.memory import JumpClock, MemoryRecords
+from feedlag.adapters.memory import JumpClock, MemoryQueue, MemoryRecords
 from feedlag.core.people import People
 from feedlag.core.record import Record
 from feedlag.onebox import OneBox
-from feedlag.ports import Entry, Job, State, Update
+from feedlag.ports import Entry, Job, Reply, State, Update
+from feedlag.worker import work
 from tests.fakes.npm import DAY, FakeNpm, document, manifest, unpublished
 
 START = 1_800_000_000.0
@@ -121,7 +124,7 @@ def test_a_body_that_never_makes_sense_is_parked_with_the_reason(box: OneBox, np
     npm.copies["left-pad"] = [(START, b'{"_id": "left-pad", "_rev": "5-')]
     box.run(START + 60)
     assert line(box).state is State.PARKED
-    assert line(box).reason.startswith("broken after 4 tries: JSONDecodeError")
+    assert line(box).reason.startswith("broken 4 times: JSONDecodeError")
     assert box.queue.next_at() is None  # it does not stay on the queue
 
 
@@ -210,10 +213,10 @@ def test_our_own_database_being_down_is_not_a_death(npm: FakeNpm, clock: JumpClo
     update = Update("old-news", 1, 1_003, False, START)
     box.queue.put([update], 0)
     for _ in range(10):
+        clock.time = max(clock.time, box.queue.next_at() or 0)
         [job] = box.queue.take(1)
         with pytest.raises(ConnectionError):
             box.worker().handle(job)
-        clock.time += 31
     records.down = False
     box.run(0)
     entry = line(box, "old-news", 1)
@@ -248,3 +251,122 @@ def test_a_job_for_a_line_the_ledger_does_not_have(box: OneBox, npm: FakeNpm) ->
     job = Job(Update("old-news", 1, 1_003, False, START), "7")
     assert box.worker().handle(job) is State.RECORDED
     assert line(box, "old-news", 1).state is State.RECORDED
+
+
+class OvertakenRecords(MemoryRecords):
+    """Someone else writes a newer copy between our read and our write, once."""
+
+    raced = False
+
+    def save(self, record: Record, expected_rev: int | None) -> bool:
+        if not self.raced:
+            self.raced = True
+            newer: Record = {**record, "rev": record["rev"] + 1}
+            assert super().save(newer, expected_rev)
+        return super().save(record, expected_rev)
+
+
+def test_a_slow_worker_does_not_write_over_a_newer_copy(npm: FakeNpm, clock: JumpClock) -> None:
+    box = OneBox(npm, clock, People(b"a test key, sixteen or more"), records=OvertakenRecords())
+    npm.change(pad(5), START + 20)
+    box.run(START + 60)
+    assert held(box)["rev"] == 6
+    assert (line(box).state, line(box).got_rev) == (State.RECORDED, 6)
+
+
+def test_every_record_is_kept_raw_as_well(box: OneBox, npm: FakeNpm) -> None:
+    """The stored record only shows the latest state. To run it all again we need each step."""
+    npm.change(pad(5), START + 5)
+    npm.change(pad(6, {"1.1.0": (START + 60, manifest())}), START + 60)
+    box.run(START + 100)
+    kept = box.raw.kept_records
+    assert sorted(kept) == [("left-pad", 5), ("left-pad", 6)]
+    assert [x["v"] for x in kept["left-pad", 6]["versions"]] == ["1.0.0", "1.1.0"]
+
+
+def test_copies_of_one_message_are_not_dead_workers(
+    box: OneBox, npm: FakeNpm, clock: JumpClock
+) -> None:
+    """The queue may hand out the same message twice, and a crash can queue it again."""
+    update = npm.change(pad(5), START)
+    box.queue.put([update] * 5, 0)
+    jobs = box.queue.take(10)
+    for n in range(4):  # four workers have it at the same moment and wait for npm
+        box.ledger.start(jobs[n].update, f"worker-{n}", clock.now(), hold=180)
+    assert box.worker("worker-4").handle(jobs[4]) is State.RECORDED
+    assert line(box).deaths == 0
+
+
+def test_one_garbled_answer_after_patient_ones_is_not_the_end(box: OneBox, npm: FakeNpm) -> None:
+    npm.change(pad(4), START + 1)
+    npm.change(pad(5), START + 16, ready_after=300)
+    ask, asked = npm.document, []
+
+    def garbled_once(package: str) -> Reply:
+        asked.append(package)
+        return Reply(200, b"<html>try again</html>") if len(asked) == 5 else ask(package)
+
+    npm.document = garbled_once  # type: ignore[method-assign]
+    box.run(START + 60)
+    assert line(box).state is State.RECORDED
+    assert line(box).times("broken") == 1
+    assert line(box).times("older") > 3  # patience and garbage are counted apart
+
+
+def test_npm_being_down_for_hours_does_not_need_a_person(box: OneBox, npm: FakeNpm) -> None:
+    npm.busy_until = START + 4 * 3600
+    for n in range(20):
+        npm.change(pad(5) | {"_id": f"p{n}", "name": f"p{n}"}, START + 60 + n)
+    box.run(START + 300)
+    assert {e.state for e in box.ledger.everything()} == {State.RECORDED}
+
+
+class NeverStored(MemoryRecords):
+    def save(self, record: Record, expected_rev: int | None) -> bool:
+        raise ValueError("too large")  # what MongoDB says to more than 16 MB
+
+
+def test_what_we_can_never_store_is_set_aside_after_a_day(npm: FakeNpm, clock: JumpClock) -> None:
+    box = OneBox(npm, clock, People(b"a test key, sixteen or more"), records=NeverStored())
+    box.queue.put([Update("old-news", 1, 1_003, False, START)], 0)
+    while (at := box.queue.next_at()) is not None:
+        clock.time = max(clock.time, at)
+        [job] = box.queue.take(1)
+        with pytest.raises(ValueError, match="too large"):
+            box.worker().handle(job)
+    entry = line(box, "old-news", 1)
+    assert (entry.state, entry.deaths) == (State.PARKED, 0)
+    assert entry.reason == f"our side failed: ValueError, {len(npm.asked)} times"
+    assert len(npm.asked) == 101  # soon only every 15 minutes, not every 30 seconds
+
+
+def test_an_update_put_back_by_hand_starts_counting_again(
+    box: OneBox, npm: FakeNpm, clock: JumpClock
+) -> None:
+    npm.change(pad(5), START + 20, ready_after=10 * DAY)
+    box.run(START + 60)
+    box.ledger.reopen(line(box).update, clock.now())
+    assert (line(box).times("missing"), line(box).reason) == (0, "")
+
+
+def test_a_queue_that_hiccups_does_not_cost_a_thread(box: OneBox) -> None:
+    """A thread that ends is missed by nobody: the others go on, only slower."""
+    stop: list[bool] = []
+    alive: set[int] = set()
+
+    class Hiccup(MemoryQueue):
+        failed = 0
+
+        def take(self, most: int) -> list[Job]:
+            if self.failed < 3:
+                self.failed += 1
+                raise ConnectionError("the queue did not answer")
+            alive.add(threading.get_ident())
+            if len(alive) == 4:
+                stop.append(True)
+            return []
+
+    worker = box.worker()
+    worker.queue = Hiccup(box.clock)
+    work(worker, stop, at_once=4)
+    assert len(alive) == 4

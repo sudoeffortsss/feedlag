@@ -1,6 +1,6 @@
 """Reading the feed: the order of the steps, late lines, resets, and two pollers at once."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import pytest
@@ -12,7 +12,7 @@ from feedlag.adapters.memory import (
     MemoryRaw,
 )
 from feedlag.poller import FeedWentBackwards, Poller, SomeoneElseIsReading, follow
-from feedlag.ports import Position, Update
+from feedlag.ports import NotQueued, Position, Update
 from tests.fakes.npm import DAY, FakeNpm, document, manifest
 
 START = 1_800_000_000.0
@@ -183,3 +183,86 @@ def test_the_feed_being_down_is_waited_out(world: World) -> None:
     world.clock.sleep = sleep_and_stop  # type: ignore[method-assign]
     follow(poller, stop)
     assert {p for p, _ in world.ledger.lines} == {"a"}
+
+
+def turns(world: World, poller: Poller, count: int, each: Callable[[int], None]) -> list[float]:
+    """Let it run for `count` turns. Returns how long it slept after each."""
+    slept: list[float] = []
+    stop: list[bool] = []
+
+    def sleep(seconds: float) -> None:
+        world.clock.time += seconds
+        slept.append(seconds)
+        each(len(slept))
+        if len(slept) == count:
+            stop.append(True)
+
+    world.clock.sleep = sleep  # type: ignore[method-assign]
+    follow(poller, stop)
+    return slept
+
+
+def test_only_what_the_queue_refused_is_queued_again(world: World) -> None:
+    class Fussy(MemoryQueue):
+        fussy = True
+
+        def put(self, updates: Sequence[Update], wait: float) -> None:
+            left = [u for u in updates if self.fussy and u.package == "p3"]
+            super().put([u for u in updates if u not in left], wait)
+            if left:
+                raise NotQueued(left)
+
+    queue = world.queue = Fussy(world.clock)
+    poller = world.poller()
+    poller.run_once()
+    for n in range(10):
+        world.publish(f"p{n}", START + 1)
+    world.clock.time = START + 15
+
+    def after_four_turns(n: int) -> None:
+        queue.fussy = n < 4
+
+    turns(world, poller, 6, after_four_turns)
+    assert world.queued() == [f"p{n}" for n in range(10)]  # each of them once
+    assert len(world.ledger.lines) == 10
+
+
+def test_the_clock_being_set_back_an_hour(world: World) -> None:
+    poller = world.poller()
+    poller.run_once()
+    world.publish("slow", START - 3_500, shown_after=20)
+    page = world.npm.page
+
+    def page_and_step_back(since: int, most: int) -> Any:
+        world.npm.page = page  # type: ignore[method-assign]
+        world.clock.time -= 3_600
+        return page(since, most)
+
+    world.npm.page = page_and_step_back  # type: ignore[method-assign]
+    slept = turns(world, poller, 40, lambda _: None)
+    assert max(slept) <= poller.every
+    assert {p for p, _ in world.ledger.lines} == {"slow"}
+
+
+def test_our_own_ledger_being_down_is_waited_out(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    poller = world.poller()
+    poller.run_once()
+    world.publish("a", START + 5)
+    world.clock.time = START + 15
+    monkeypatch.setattr(world.ledger, "known", lambda _: 1 / 0)
+    turns(world, poller, 3, lambda n: monkeypatch.undo() if n == 2 else None)
+    assert {p for p, _ in world.ledger.lines} == {"a"}
+
+
+def test_a_full_page_with_a_known_line_on_it_still_means_read_on(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("feedlag.poller.PAGE", 10)
+    poller = world.poller()
+    poller.run_once()
+    known = [world.publish(f"p{n:02d}", START + 1) for n in range(35)][5]
+    world.ledger.announce(known, START)
+    world.clock.time = START + 15
+    assert poller.run_once()

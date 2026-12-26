@@ -22,7 +22,7 @@ from feedlag.adapters.memory import (
 )
 from feedlag.adapters.mongo import MongoRecords
 from feedlag.core.record import Record, taken_down
-from feedlag.ports import Ledger, Position, Queue, Raw, Records, State, Update
+from feedlag.ports import Ledger, NotQueued, Position, Queue, Raw, Records, State, Update
 
 NOW = 1_800_000_000.0
 
@@ -57,6 +57,21 @@ def test_known(ledger: Ledger) -> None:
     for u in many[::2]:
         ledger.announce(u, NOW)
     assert ledger.known(many + many[:5]) == {(u.package, u.rev) for u in many[::2]}
+    assert ledger.known([]) == set()
+
+
+def test_where_things_stand(ledger: Ledger) -> None:
+    for n in (1, 2, 3):
+        ledger.announce(up("p", n), NOW)
+    ledger.start(up("p", 2), "w", NOW)
+    ledger.settle(up("p", 2), State.RECORDED, NOW, got_rev=2)
+    ledger.settle(up("p", 3), State.PARKED, NOW, got_rev=None, reason="missing")
+    asked = [("p", 3), ("p", 1), ("p", 2), ("p", 4), ("q", 1), ("p", 1)]
+    assert ledger.states(asked) == {
+        ("p", 1): State.OPEN,
+        ("p", 2): State.RECORDED,
+        ("p", 3): State.PARKED,
+    }
 
 
 def test_one_try_after_another(ledger: Ledger) -> None:
@@ -87,6 +102,27 @@ def test_a_worker_that_never_signs_off_counts_as_a_death(ledger: Ledger) -> None
     assert (entry.deaths, entry.tries) == (1, 0)  # signing off is not dying
 
 
+def test_a_second_copy_of_the_message_is_not_a_death(ledger: Ledger) -> None:
+    """Somebody only counts as dead once the time they had is up."""
+    ledger.announce(up(), NOW)
+    ledger.start(up(), "w1", NOW, hold=100)
+    entry = ledger.start(up(), "w2", NOW + 99, hold=100)
+    assert (entry.deaths, entry.held_by, entry.held_until) == (0, "w2", NOW + 199)
+    entry = ledger.start(up(), "w3", NOW + 199, hold=100)
+    assert (entry.deaths, entry.log[-1]) == (1, (NOW + 199, "w2 never came back"))
+
+
+def test_signing_off_from_a_closed_line_changes_nothing(ledger: Ledger) -> None:
+    """Two copies at once: one finishes while the other still hears "older" from npm."""
+    ledger.announce(up(), NOW)
+    ledger.start(up(), "w1", NOW, hold=100)
+    ledger.settle(up(), State.RECORDED, NOW + 1, got_rev=5)
+    before = ledger.find("left-pad", 5)
+    ledger.note(up(), "older: got 4, waiting for 5", NOW + 2, NOW + 7)
+    ledger.release(up(), "our side failed: ConnectionError", NOW + 3, NOW + 33)
+    assert ledger.find("left-pad", 5) == before
+
+
 def test_start_opens_a_line_that_is_missing(ledger: Ledger) -> None:
     entry = ledger.start(up(), "w1", NOW)
     assert (entry.state, entry.held_by, entry.update) == (State.OPEN, "w1", up())
@@ -113,6 +149,7 @@ def test_only_a_parked_line_can_be_reopened(ledger: Ledger) -> None:
     entry = ledger.find("left-pad", 5)
     assert entry is not None
     assert (entry.state, entry.tries, entry.settled_at) == (State.OPEN, 0, None)
+    assert (entry.reason, entry.times("missing"), entry.next_at) == ("", 0, NOW + 2)
     assert [e.update for e in ledger.oldest(State.OPEN, 5)] == [up()]
     assert ledger.oldest(State.PARKED, 5) == []
 
@@ -154,14 +191,33 @@ def test_everything_leaves_out_our_place_in_the_feed(ledger: Ledger) -> None:
 
 
 def test_our_place_moves_only_if_nobody_else_moved_it(ledger: Ledger) -> None:
-    first = Position(10, NOW, ((NOW, 10),))
+    first = Position(10, NOW, ((NOW, 10),), began=10)
     assert ledger.load_position() is None
     assert ledger.save_position(first, None)
-    assert not ledger.save_position(first, None)
-    second = Position(20, NOW, ((NOW, 10), (NOW + 60, 20)))
+    assert not ledger.save_position(Position(11, NOW), None)
+    second = Position(20, NOW, ((NOW, 10), (NOW + 60, 20)), began=10)
     assert ledger.save_position(second, first)
     assert not ledger.save_position(Position(30, NOW), first)
     assert ledger.load_position() == second
+
+
+def test_an_answer_that_got_lost_is_not_a_second_poller(aws: Any, name: str) -> None:
+    """The write went through, the answer did not come back, and the library sent it again."""
+    client = aws("dynamodb")
+    real.make_tables(aws("sqs"), client, aws("s3"), name)
+    ledger, other = real.DynamoLedger(client, name), real.DynamoLedger(client, name)
+    first, second = Position(10, NOW, began=10), Position(20, NOW, began=10)
+    put = client.put_item
+
+    def twice(**what: Any) -> Any:
+        put(**what)
+        return put(**what)
+
+    client.put_item = twice
+    assert ledger.save_position(first, None)
+    assert ledger.save_position(second, first)
+    client.put_item = put
+    assert not other.save_position(second, first)  # the same place, but somebody else's
 
 
 def test_two_workers_start_at_the_same_moment(ledger: Ledger) -> None:
@@ -267,8 +323,9 @@ def test_sqs_refusing_part_of_a_batch(aws: Any, name: str, monkeypatch: Any) -> 
     assert calls == [10, 1]
     assert len(queue.take(10)) == 10
     refusals = 99
-    with pytest.raises(real.NotQueued):
-        queue.put([up()], 0)
+    with pytest.raises(NotQueued) as raised:
+        queue.put([up("left-out"), up("fine"), up("fine-too")], 0)
+    assert raised.value.left == [up("left-out")]
 
 
 # The records
@@ -346,3 +403,17 @@ def test_pages_come_back_as_they_went_in(raw: Raw) -> None:
         raw.keep_page(page)
     raw.keep_record(up("@scope/b", 2), rec(2))
     assert list(raw.pages()) == pages
+
+
+def test_reading_the_same_stretch_again_keeps_both_pages(raw: Raw) -> None:
+    """After a crash the page is read again. One package has moved on, so its line is not there."""
+    raw.keep_page([up("a", 1), up("b", 2), up("c", 3)])
+    raw.keep_page([up("a", 1), up("c", 3)])
+    assert {u.package for page in raw.pages() for u in page} == {"a", "b", "c"}
+
+
+def test_only_the_pages_since_a_moment(raw: Raw) -> None:
+    for n in range(5):
+        raw.keep_page([up(f"p{n}", 5, NOW + n * 3600)])
+    kept = [u.package for page in raw.pages(NOW + 3 * 3600) for u in page]
+    assert kept == ["p3", "p4"]

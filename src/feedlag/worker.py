@@ -8,21 +8,25 @@ another one, and the ledger and the conditional write make the second run harmle
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from dataclasses import replace
 
 from . import metrics
 from .core import answers, changes, waits
-from .core.answers import Kind
+from .core.answers import Answer, Kind
 from .core.people import People
 from .core.record import BadDocument, Record, build, taken_down
-from .ports import Clock, Entry, Job, Ledger, Npm, Queue, Raw, Records, State
+from .ports import Clock, Entry, Job, Ledger, Npm, Queue, Raw, Records, State, Update
 
 log = logging.getLogger("feedlag.worker")
 
 MOST_RACES = 20
 MOST_DEATHS = 3
-OUR_FAULT_WAIT = 30.0
+OUR_SIDE = "our side failed"
+BIG = 8_000_000  # bytes; the largest document we have seen has 78.6 million
 
 
 class TooManyRaces(RuntimeError):
@@ -47,11 +51,13 @@ class Worker:
         self.npm, self.queue, self.ledger = npm, queue, ledger
         self.records, self.raw, self.people, self.clock = records, raw, people, clock
         self.watching_since, self.name, self._shorten = int(watching_since), name, shorten
+        self._one_big = threading.Lock()
 
     def handle(self, job: Job) -> State:
         """Returns where the update stands now. OPEN means it will be looked at again later."""
         update = job.update
-        entry = self.ledger.start(update, self.name, self.clock.now())
+        # A little less than the queue's own time, because we took the message a moment ago.
+        entry = self.ledger.start(update, self.name, self.clock.now(), 0.9 * self.queue.hold)
         if entry.state is not State.OPEN:
             self.queue.done(job)  # a second copy of a message, or a late one
             return entry.state
@@ -62,9 +68,14 @@ class Worker:
             return self._see_through(job, entry)
         except Exception as error:
             # A database that is down, or a bug. Sign off, so this does not look like a death.
-            now, event = self.clock.now(), f"our side failed: {type(error).__name__}"
-            self.ledger.release(update, event, now, now + OUR_FAULT_WAIT)
-            self.queue.later(job, self._shorten(OUR_FAULT_WAIT))
+            now, event = self.clock.now(), f"{OUR_SIDE}: {type(error).__name__}"
+            times = 1 + entry.times(OUR_SIDE)
+            if self._too_old(update, now):
+                self._settle(job, State.PARKED, None, f"{event}, {times} times")
+                raise
+            wait = self._shorten(waits.after_our_fault(times))
+            self.ledger.release(update, event, now, now + wait)
+            self.queue.later(job, wait)
             raise
 
     def _see_through(self, job: Job, entry: Entry) -> State:
@@ -75,32 +86,38 @@ class Worker:
             # A newer update was handled first, and its document already covered this one.
             return self._settle(job, State.RECORDED, held["rev"])
 
-        started = self.clock.now()
-        reply = self.npm.document(update.package)
-        metrics.NPM_SECONDS.observe(self.clock.now() - started)
-        answer = answers.read(
-            reply.status,
-            reply.body,
-            name=update.package,
-            wanted=update.rev,
-            deleted=update.deleted,
-            retry_after=reply.retry_after,
-        )
+        answer, fresh = self._ask(update)
         metrics.ANSWERS.labels(answer.kind.value).inc()
-
-        if answer.kind is Kind.GONE and answer.document is None:
-            fresh = taken_down(update.package, update.rev, int(update.seen_at))
-        elif answer.document is not None:
-            try:
-                fresh = build(answer.document, self.people)
-            except BadDocument as error:
-                return self._again(job, entry.tries, answers.broken(str(error)))
-        else:
-            return self._again(job, entry.tries, answer)
-
+        if fresh is None:
+            return self._again(job, entry, answer)
         self.raw.keep_record(update, fresh)
         rev = self._save(fresh)
         return self._settle(job, State.GONE if answer.kind is Kind.GONE else State.RECORDED, rev)
+
+    def _ask(self, update: Update) -> tuple[Answer, Record | None]:
+        """What npm says about it, and the record made from that if it is the copy we wait for."""
+        started = self.clock.now()
+        reply = self.npm.document(update.package)
+        metrics.NPM_SECONDS.observe(max(0.0, self.clock.now() - started))
+        # Opened up, a document takes several times its size in memory. Big ones go one at a time.
+        with self._one_big if len(reply.body) > BIG else nullcontext():
+            answer = answers.read(
+                reply.status,
+                reply.body,
+                name=update.package,
+                wanted=update.rev,
+                deleted=update.deleted,
+                retry_after=reply.retry_after,
+            )
+            if answer.document is not None:
+                try:
+                    fresh = build(answer.document, self.people)
+                except BadDocument as error:
+                    return answers.broken(str(error)), None
+                return replace(answer, document=None), fresh
+        if answer.kind is Kind.GONE:
+            return answer, taken_down(update.package, update.rev, int(update.seen_at))
+        return answer, None
 
     def _save(self, fresh: Record) -> int:
         """Store the record unless something newer is there. Returns the revision now held.
@@ -133,18 +150,20 @@ class Worker:
         self.queue.done(job)
         return state
 
-    def _again(self, job: Job, tries_before: int, answer: answers.Answer) -> State:
-        tries = tries_before + 1
-        wait = waits.before_next(answer, tries)
-        if wait is None:
-            return self._settle(
-                job, State.PARKED, None, f"{answer.kind.value} after {tries} tries: {answer.detail}"
-            )
+    def _again(self, job: Job, entry: Entry, answer: Answer) -> State:
+        kind, now = answer.kind.value, self.clock.now()
+        times = 1 + entry.times(kind)
+        wait = waits.before_next(answer, times)
+        if wait is None or self._too_old(job.update, now):
+            reason = f"{kind} {times} times: {answer.detail}"
+            return self._settle(job, State.PARKED, None, reason)
         wait = self._shorten(wait)
-        now = self.clock.now()
-        self.ledger.note(job.update, f"{answer.kind.value}: {answer.detail}", now, now + wait)
+        self.ledger.note(job.update, f"{kind}: {answer.detail}", now, now + wait)
         self.queue.later(job, wait)
         return State.OPEN
+
+    def _too_old(self, update: Update, now: float) -> bool:
+        return now - update.seen_at >= self._shorten(waits.GIVE_UP_AFTER)
 
 
 def work(worker: Worker, stop: Sequence[bool], *, at_once: int = 8, idle: float = 1.0) -> None:
@@ -155,7 +174,13 @@ def work(worker: Worker, stop: Sequence[bool], *, at_once: int = 8, idle: float 
 
     def loop() -> None:
         while not stop:
-            jobs = worker.queue.take(1)
+            try:
+                jobs = worker.queue.take(1)
+            except Exception:
+                # This thread has to live on. A thread that ends here is missed by nobody.
+                metrics.CRASHES.inc()
+                log.exception("could not ask the queue for work")
+                jobs = []
             for job in jobs:
                 try:
                     worker.handle(job)

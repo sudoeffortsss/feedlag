@@ -20,23 +20,33 @@ _AFTER: dict[Kind, tuple[float, ...]] = {
     Kind.BUSY: (30, 60, 120, 300, 900),
     Kind.BROKEN: (10, 60, 300),
 }
+# How often the same answer is accepted before the update is set aside. "Busy" is not on the list:
+# it says something about npm, not about this package.
+_MOST = {Kind.OLDER: 16, Kind.MISSING: 16, Kind.BROKEN: 4}
+_AFTER_OUR_FAULT = (30.0, 60.0, 120.0, 300.0, 900.0)
 LONGEST = 900.0
-MOST_TRIES = 16
+GIVE_UP_AFTER = 86_400.0  # a whole day, whatever the reason
 
 
 def before_first(rev: int) -> float:
     return FIRST_FOR_NEW if rev <= 2 else FIRST
 
 
-def before_next(answer: Answer, tries: int) -> float | None:
+def before_next(answer: Answer, times: int) -> float | None:
     """Seconds until the next question, or None to stop asking and set the update aside.
 
-    `tries` counts the questions already asked about this update, this one included.
+    `times` says how often npm gave this same kind of answer about this update, this one included.
+    Each kind is counted on its own: one garbled page after an hour of patient 404s is a first.
     """
     steps = _AFTER.get(answer.kind)
     if steps is None:
         raise ValueError(f"nothing to wait for after {answer.kind}")
-    if tries >= MOST_TRIES or (answer.kind is Kind.BROKEN and tries > len(steps)):
+    if times >= _MOST.get(answer.kind, times + 1):
         return None
-    planned = steps[min(tries, len(steps)) - 1]
+    planned = steps[min(times, len(steps)) - 1]
     return min(LONGEST, max(planned, answer.retry_after or 0.0))
+
+
+def after_our_fault(times: int) -> float:
+    """Our database was away, or our own code failed. The same idea, but npm is not to blame."""
+    return _AFTER_OUR_FAULT[min(times, len(_AFTER_OUR_FAULT)) - 1]

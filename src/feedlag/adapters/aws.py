@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import math
 import time
+import uuid
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import asdict
+from itertools import batched
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
@@ -14,7 +17,17 @@ import orjson
 from botocore.exceptions import ClientError
 
 from ..core.record import Record
-from ..ports import Counts, Entry, Job, Position, State, Update
+from ..ports import (
+    PUT_BACK,
+    Counts,
+    Entry,
+    Job,
+    NotQueued,
+    Position,
+    State,
+    Update,
+    ending,
+)
 
 if TYPE_CHECKING:
     from mypy_boto3_dynamodb.client import DynamoDBClient
@@ -24,25 +37,21 @@ if TYPE_CHECKING:
 LONGEST_DELAY = 900  # SQS will not hold a new message back for more than 15 minutes
 
 
-class NotQueued(OSError):
-    """SQS refused part of a batch. The poller must not move on."""
-
-
 class SqsQueue:
     def __init__(self, client: SQSClient, url: str, *, hold: int = 180, listen: int = 10) -> None:
         self.client, self.url, self.hold, self.listen = client, url, hold, listen
 
     def put(self, updates: Sequence[Update], wait: float) -> None:
         """Ten at a time. The call can succeed while single messages in it fail, so look inside."""
-        delay = min(LONGEST_DELAY, math.ceil(wait))
-        for start in range(0, len(updates), 10):
+        delay, refused = min(LONGEST_DELAY, math.ceil(wait)), list[Update]()
+        for ten in batched(updates, 10, strict=False):
             left = {
                 str(i): {
                     "Id": str(i),
                     "DelaySeconds": delay,
                     "MessageBody": orjson.dumps(asdict(update)).decode(),
                 }
-                for i, update in enumerate(updates[start : start + 10])
+                for i, update in enumerate(ten)
             }
             for attempt in range(4):
                 sent = self.client.send_message_batch(
@@ -53,8 +62,9 @@ class SqsQueue:
                 if not left:
                     break
                 time.sleep(0.2 * 2**attempt)
-            else:
-                raise NotQueued(f"{len(left)} messages were refused four times")
+            refused += [ten[int(i)] for i in left]
+        if refused:
+            raise NotQueued(refused)
 
     def take(self, most: int) -> list[Job]:
         """Wait up to `listen` seconds for work. Nobody else sees these for `hold` seconds."""
@@ -128,12 +138,18 @@ class DynamoLedger:
 
     def __init__(self, client: DynamoDBClient, table: str, *, keep_days: int = 35) -> None:
         self.client, self.table, self.keep = client, table, keep_days * 86_400
+        self.me = uuid.uuid4().hex
 
     # Writing down updates
 
     def known(self, updates: Sequence[Update]) -> set[tuple[str, int]]:
-        keys = list({(u.package, u.rev) for u in updates})
-        return {(i["pk"]["S"], int(i["sk"]["N"])) for i in self._read(keys)}
+        return set(self.states([(u.package, u.rev) for u in updates]))
+
+    def states(self, keys: Sequence[tuple[str, int]]) -> dict[tuple[str, int], State]:
+        return {
+            (i["pk"]["S"], int(i["sk"]["N"])): State(i["state"]["S"])
+            for i in self._read(list(dict.fromkeys(keys)))
+        }
 
     def announce(self, update: Update, next_at: float) -> bool:
         try:
@@ -165,23 +181,24 @@ class DynamoLedger:
         )
         return [_entry(item) for page in pages for item in page["Items"]]
 
-    def start(self, update: Update, who: str, now: float) -> Entry:
+    def start(self, update: Update, who: str, now: float, hold: float = 0.0) -> Entry:
         entry = self.find(update.package, update.rev)
         if entry is not None and entry.state is not State.OPEN:
             return entry
-        died = 1 if entry is not None and entry.held_by else 0
+        died = 1 if entry is not None and entry.held_by and now >= entry.held_until else 0
         event = f"{entry.held_by} never came back" if entry is not None and died else ""
         facts = {k: v for k, v in _facts(update).items() if k != "shelf"}
         try:
             got = self._change(
                 update,
-                "SET held_by = :who, shelf = :open, "
+                "SET held_by = :who, held_until = :until, shelf = :open, "
                 + ", ".join(f"#{k} = if_not_exists(#{k}, :{k})" for k in facts)
                 + ", #log = list_append(if_not_exists(#log, :none), :line)"
                 + " ADD deaths :died",
                 names={"#log": "log", **{f"#{k}": k for k in facts}},
                 values={
                     ":who": who,
+                    ":until": _ms(now + hold),
                     ":open": OPEN,
                     ":none": [],
                     ":line": [[_ms(now), event]] if event else [],
@@ -205,7 +222,6 @@ class DynamoLedger:
     def settle(
         self, update: Update, state: State, now: float, *, got_rev: int | None, reason: str = ""
     ) -> bool:
-        event = f"{state.value}: {reason}" if reason else f"{state.value} at revision {got_rev}"
         how = "SET #state = :state, settled_at = :now, got_rev = :got, reason = :reason"
         values = {
             ":open": OPEN,
@@ -213,13 +229,16 @@ class DynamoLedger:
             ":now": _ms(now),
             ":got": -1 if got_rev is None else got_rev,
             ":reason": reason,
-            ":line": [[_ms(now), event]],
+            ":line": [[_ms(now), ending(state, got_rev, reason)]],
         }
         if state is State.PARKED:  # stays until a person has looked at it
-            how += ", shelf = :parked, #log = list_append(#log, :line) REMOVE held_by"
+            how += ", shelf = :parked, #log = list_append(#log, :line) REMOVE held_by, held_until"
             values[":parked"] = PARKED
         else:
-            how += ", forget_at = :forget, #log = list_append(#log, :line) REMOVE shelf, held_by"
+            how += (
+                ", forget_at = :forget, #log = list_append(#log, :line)"
+                " REMOVE shelf, held_by, held_until"
+            )
             values[":forget"] = int(now) + self.keep
         try:
             self._change(
@@ -238,14 +257,14 @@ class DynamoLedger:
             self._change(
                 update,
                 "SET #state = :open, shelf = :open, tries = :zero, deaths = :zero,"
-                " next_at = :now, #log = list_append(#log, :line) REMOVE settled_at",
+                " next_at = :now, #log = list_append(#log, :line) REMOVE settled_at, reason",
                 names={"#state": "state", "#log": "log"},
                 values={
                     ":open": OPEN,
                     ":parked": PARKED,
                     ":zero": 0,
                     ":now": _ms(now),
-                    ":line": [[_ms(now), "put back by hand"]],
+                    ":line": [[_ms(now), PUT_BACK]],
                 },
                 only_if="shelf = :parked",
             )
@@ -271,7 +290,10 @@ class DynamoLedger:
         ]
 
     def everything(self) -> Iterator[Entry]:
-        for page in self.client.get_paginator("scan").paginate(TableName=self.table):
+        pages = self.client.get_paginator("scan").paginate(
+            TableName=self.table, ConsistentRead=True
+        )
+        for page in pages:
             for item in page["Items"]:
                 if not item["pk"]["S"].startswith("#"):
                     yield _entry(item)
@@ -284,8 +306,9 @@ class DynamoLedger:
         ).get("Item")
         if not got:
             return None
-        trail = tuple((t / 1000, seq) for t, seq in _unpack(got["trail"]))
-        return Position(_unpack(got["seq"]), _unpack(got["since"]) / 1000, trail)
+        x = {k: _unpack(v) for k, v in got.items()}
+        trail = tuple((t / 1000, seq) for t, seq in x["trail"])
+        return Position(x["seq"], x["since"] / 1000, trail, x["began"])
 
     def save_position(self, position: Position, previous: Position | None) -> bool:
         check: dict[str, Any] = {"ConditionExpression": "attribute_not_exists(pk)"}
@@ -302,11 +325,19 @@ class DynamoLedger:
                     "seq": _pack(position.seq),
                     "since": _pack(_ms(position.watching_since)),
                     "trail": _pack([[_ms(t), seq] for t, seq in position.trail]),
+                    "began": _pack(position.began),
+                    "by": _pack(self.me),
                 },
                 **check,
             )
         except self.client.exceptions.ConditionalCheckFailedException:
-            return False
+            # If an answer gets lost on the way, the library sends the same write again. The second
+            # one is refused because the first went through, and that is not somebody else.
+            there = self.client.get_item(
+                TableName=self.table, Key=_key(POSITION, 0), ConsistentRead=True
+            ).get("Item", {})
+            ours = {"seq": _pack(position.seq), "by": _pack(self.me)}
+            return all(there.get(k) == v for k, v in ours.items())
         return True
 
     # What drills and checks found
@@ -351,18 +382,22 @@ class DynamoLedger:
     def _sign_off(
         self, update: Update, event: str, now: float, next_at: float, *, tries: int
     ) -> None:
-        self._change(
-            update,
-            "SET next_at = :next, #log = list_append(#log, :line) REMOVE held_by ADD tries :tries",
-            names={"#log": "log"},
-            values={
-                ":next": _ms(next_at),
-                ":line": [[_ms(now), event]],
-                ":tries": tries,
-                ":open": OPEN,
-            },
-            only_if="shelf = :open",
-        )
+        try:
+            self._change(
+                update,
+                "SET next_at = :next, #log = list_append(#log, :line)"
+                " REMOVE held_by, held_until ADD tries :tries",
+                names={"#log": "log"},
+                values={
+                    ":next": _ms(next_at),
+                    ":line": [[_ms(now), event]],
+                    ":tries": tries,
+                    ":open": OPEN,
+                },
+                only_if="shelf = :open",
+            )
+        except self.client.exceptions.ConditionalCheckFailedException:
+            return  # another copy of the message closed the line while we were asking
 
     def _change(
         self,
@@ -411,6 +446,7 @@ def _entry(item: dict[str, Any]) -> Entry:
         tries=x.get("tries", 0),
         deaths=x.get("deaths", 0),
         held_by=x.get("held_by", ""),
+        held_until=x.get("held_until", 0) / 1000,
         got_rev=None if got < 0 else got,
         reason=x.get("reason", ""),
         next_at=x.get("next_at", 0) / 1000,
@@ -426,25 +462,37 @@ class S3Raw:
         self.client, self.bucket = client, bucket
 
     def keep_page(self, updates: Sequence[Update]) -> None:
-        when = time.strftime("%Y/%m/%d/%H", time.gmtime(updates[0].seen_at))
+        """After a crash the same stretch is read again, and a package may have moved on by then.
+
+        The name says what is inside, so the second page never lands on top of the first.
+        """
+        body = _pack_lines(asdict(u) for u in updates)
         first, last = min(u.seq for u in updates), max(u.seq for u in updates)
-        self._put(f"pages/{when}/{first}-{last}.jsonl.gz", (asdict(u) for u in updates))
+        name = f"{first}-{last}-{hashlib.sha256(body).hexdigest()[:12]}.jsonl.gz"
+        self.client.put_object(
+            Bucket=self.bucket, Key=f"{_hour(updates[0].seen_at)}/{name}", Body=body
+        )
 
     def keep_record(self, update: Update, record: Record) -> None:
         # The revision is padded so that a plain listing comes back in order.
-        self._put(f"records/{quote(update.package, safe='')}/{record['rev']:08d}.json.gz", [record])
+        key = f"records/{quote(update.package, safe='')}/{record['rev']:08d}.json.gz"
+        self.client.put_object(Bucket=self.bucket, Key=key, Body=_pack_lines([record]))
 
-    def pages(self) -> Iterable[list[Update]]:
+    def pages(self, since: float = 0.0) -> Iterable[list[Update]]:
         for page in self.client.get_paginator("list_objects_v2").paginate(
-            Bucket=self.bucket, Prefix="pages/"
+            Bucket=self.bucket, Prefix="pages/", StartAfter=_hour(since)
         ):
             for item in page.get("Contents", []):
                 body = self.client.get_object(Bucket=self.bucket, Key=item["Key"])["Body"].read()
                 yield [Update(**orjson.loads(x)) for x in gzip.decompress(body).splitlines()]
 
-    def _put(self, key: str, lines: Iterable[Any]) -> None:
-        body = gzip.compress(b"\n".join(orjson.dumps(x) for x in lines), mtime=0)
-        self.client.put_object(Bucket=self.bucket, Key=key, Body=body)
+
+def _hour(t: float) -> str:
+    return time.strftime("pages/%Y/%m/%d/%H", time.gmtime(t))
+
+
+def _pack_lines(lines: Iterable[Any]) -> bytes:
+    return gzip.compress(b"\n".join(orjson.dumps(x) for x in lines), mtime=0)
 
 
 def make_tables(sqs: SQSClient, dynamo: DynamoDBClient, s3: S3Client, name: str) -> str:

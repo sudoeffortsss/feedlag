@@ -85,6 +85,9 @@ class MemoryLedger:
     def known(self, updates: Sequence[Update]) -> set[tuple[str, int]]:
         return {(u.package, u.rev) for u in updates} & self.lines.keys()
 
+    def states(self, keys: Sequence[tuple[str, int]]) -> dict[tuple[str, int], State]:
+        return {key: self.lines[key].state for key in keys if key in self.lines}
+
     def announce(self, update: Update, next_at: float) -> bool:
         if (update.package, update.rev) in self.lines:
             return False
@@ -101,46 +104,24 @@ class MemoryLedger:
         mine = [e for (p, _), e in self.lines.items() if p == package]
         return copy.deepcopy(sorted(mine, key=lambda e: e.update.rev))
 
-    def start(self, update: Update, who: str, now: float) -> Entry:
+    def start(self, update: Update, who: str, now: float, hold: float = 0.0) -> Entry:
         line = self.lines.setdefault((update.package, update.rev), Entry(update))
-        if line.state is State.OPEN:
-            if line.held_by:
-                line.deaths += 1
-                line.log.append((now, f"{line.held_by} never came back"))
-            line.held_by = who
+        line.start(who, now, hold)
         return copy.deepcopy(line)
 
     def note(self, update: Update, event: str, now: float, next_at: float) -> None:
-        self._sign_off(update, event, now, next_at).tries += 1
+        self.lines[update.package, update.rev].sign_off(event, now, next_at, tries=1)
 
     def release(self, update: Update, event: str, now: float, next_at: float) -> None:
-        self._sign_off(update, event, now, next_at)
-
-    def _sign_off(self, update: Update, event: str, now: float, next_at: float) -> Entry:
-        line = self.lines[update.package, update.rev]
-        line.held_by, line.next_at = "", next_at
-        line.log.append((now, event))
-        return line
+        self.lines[update.package, update.rev].sign_off(event, now, next_at, tries=0)
 
     def settle(
         self, update: Update, state: State, now: float, *, got_rev: int | None, reason: str = ""
     ) -> bool:
-        line = self.lines[update.package, update.rev]
-        if line.state is not State.OPEN:
-            return False
-        line.state, line.got_rev, line.reason = state, got_rev, reason
-        line.settled_at, line.held_by = now, ""
-        event = f"{state.value}: {reason}" if reason else f"{state.value} at revision {got_rev}"
-        line.log.append((now, event))
-        return True
+        return self.lines[update.package, update.rev].settle(state, now, got_rev, reason)
 
     def reopen(self, update: Update, now: float) -> bool:
-        line = self.lines[update.package, update.rev]
-        if line.state is not State.PARKED:
-            return False
-        line.state, line.tries, line.deaths, line.settled_at = State.OPEN, 0, 0, None
-        line.log.append((now, "put back by hand"))
-        return True
+        return self.lines[update.package, update.rev].reopen(now)
 
     def oldest(self, state: State, most: int) -> list[Entry]:
         assert state in (State.OPEN, State.PARKED)
@@ -199,5 +180,5 @@ class MemoryRaw:
     def keep_record(self, update: Update, record: Record) -> None:
         self.kept_records[update.package, record["rev"]] = copy.deepcopy(record)
 
-    def pages(self) -> Iterable[list[Update]]:
-        return iter(self.kept_pages)
+    def pages(self, since: float = 0.0) -> Iterable[list[Update]]:
+        return (page for page in self.kept_pages if page[0].seen_at >= since)
