@@ -195,7 +195,8 @@ def test_the_computers_clock_was_set_back(tmp_path: Path) -> None:
     job = struct.pack("<BIqQqqd?I", put, slot, last + 1_000, ticket, rev, seq, 1.8e9, False, 8)
     record = struct.pack("<Iq", len(job) + 8, last) + job + b"left-pad"
     checksum = struct.pack("<I", zlib.crc32(record))
-    (tmp_path / "journal").write_bytes(b"feedlag journal 1\n" + checksum + record)
+    title, mark = b"feedlag journal 2\n", b"\xferecord\n"
+    (tmp_path / "journal").write_bytes(title + mark + checksum + record)
     scheduler = Scheduler(tmp_path)
     queue = SchedulerQueue(scheduler.address, listen=5)
     try:

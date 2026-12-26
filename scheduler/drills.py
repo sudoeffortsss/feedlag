@@ -152,11 +152,11 @@ class Stage:
 
 def finished_in(journal: Path) -> Counter[str]:
     """How often each job was finished, read from the journal without the scheduler's help."""
-    data, at = journal.read_bytes(), len("feedlag journal 1\n")
+    data, at = journal.read_bytes(), len("feedlag journal 2\n")
     names, done = dict[int, str](), Counter[str]()
     while at < len(data):
-        _, length, _ = struct.unpack_from("<IIq", data, at)
-        at, end = at + 16, at + 16 + length
+        _, _, length, _ = struct.unpack_from("<8sIIq", data, at)
+        at, end = at + 24, at + 24 + length
         while at < end:
             kind, slot, _, _ = struct.unpack_from("<BIqQ", data, at)
             at += 21
@@ -207,7 +207,7 @@ def kill_scheduler(stage: Stage) -> dict[str, float]:
     at = time.time()
     with stage.scheduler.journal.open("r+b") as journal:  # as if the next write had been cut off
         journal.readline()  # the title
-        start = journal.read(16 + 20)
+        start = journal.read(24 + 20)
         journal.seek(0, 2)
         journal.write(start[: stage.rng.randrange(1, len(start))])
     stage.scheduler.start()

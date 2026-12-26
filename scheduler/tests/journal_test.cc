@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 #include <sys/resource.h>
 
+#include <chrono>
 #include <csignal>
 #include <fstream>
 #include <iterator>
@@ -118,10 +119,32 @@ TEST(JournalDeathTest, DamageInTheMiddleStopsTheProgram) {
       << "and it is left as it was, for somebody to look at";
 }
 
+TEST(Journal, WhatFollowsADamagedRecordIsRecognisedWhateverItsClockSaid) {
+  constexpr Ms kNow = 1'800'000'000'000, kFiftyYears = 50 * 365 * 86'400'000LL;
+  std::string bad = seal({put(0, "a")}, kNow);
+  bad.back() = static_cast<char>(bad.back() ^ 1);
+  for (const Ms now : {Ms{0}, kNow - kFiftyYears, kNow, kNow + kFiftyYears}) {
+    EXPECT_TRUE(read_back(bad + seal({put(1, "b")}, now), [](const Change&) {}).damaged) << now;
+  }
+}
+
+// Looking for something good behind the break once took a checksum for every byte of it. With this
+// many updates in one record that was a minute.
+TEST(Journal, ABigHalfWrittenRecordIsNoReasonToWait) {
+  std::vector<Change> many;
+  for (Slot n = 0; n < 200'000; ++n) many.push_back(put(n, "package-" + std::to_string(n)));
+  const std::string last = seal(many, 2);
+  const auto started = std::chrono::steady_clock::now();
+  const Found found = read_back(last.substr(0, last.size() - 1), [](const Change&) {});
+  EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds(10));
+  EXPECT_EQ(found.good, 0U);
+  EXPECT_FALSE(found.damaged);
+}
+
 // Somebody gives it the wrong file. Everything in there looks like one half-written record.
 TEST(JournalDeathTest, AFileOfSomebodyElseIsLeftAlone) {
   Folder folder;
-  for (const std::string bytes : {"dear diary", "feedlag journal 2\n", "x"}) {
+  for (const std::string bytes : {"dear diary", "feedlag journal 1\n", "x"}) {
     overwrite(folder.journal(), bytes);
     EXPECT_EXIT(Opened{folder.journal()}, ExitedWithCode(1), "is not a journal");
     EXPECT_EQ(contents(folder.journal()), bytes);

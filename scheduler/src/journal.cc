@@ -15,15 +15,20 @@
 namespace feedlag {
 namespace {
 
+// In front of every record, so that the next one can be found behind a broken one. The first byte
+// never occurs in UTF-8, so no package name can look like this.
+constexpr std::string_view kMark = "\xFErecord\n";
+
 struct Head {
+  char mark[8];
   std::uint32_t sum;     // over everything after it
   std::uint32_t length;  // of the changes
   Ms now;
 };
-static_assert(sizeof(Head) == 16);
+static_assert(sizeof(Head) == 24 && sizeof(Head::mark) == kMark.size());
 
 std::uint32_t checksum(std::string_view record) {
-  record.remove_prefix(sizeof(Head::sum));
+  record.remove_prefix(offsetof(Head, length));
   const auto* bytes = reinterpret_cast<const Bytef*>(record.data());
   return static_cast<std::uint32_t>(crc32_z(0, bytes, record.size()));
 }
@@ -31,7 +36,7 @@ std::uint32_t checksum(std::string_view record) {
 // The whole record at the front of `in`, or nothing.
 std::string_view whole(std::string_view in) {
   Head head;
-  if (in.size() < sizeof head) return {};
+  if (in.size() < sizeof head || !in.starts_with(kMark)) return {};
   std::memcpy(&head, in.data(), sizeof head);
   if (in.size() - sizeof head < head.length) return {};
   const std::string_view record = in.substr(0, sizeof head + head.length);
@@ -43,8 +48,8 @@ std::string_view whole(std::string_view in) {
 std::string seal(const std::vector<Change>& changes, Ms now) {
   std::string record(sizeof(Head), '\0');
   for (const Change& change : changes) encode(change, record);
-  Head head{
-      .sum = 0, .length = static_cast<std::uint32_t>(record.size() - sizeof(Head)), .now = now};
+  Head head{.length = static_cast<std::uint32_t>(record.size() - sizeof(Head)), .now = now};
+  std::memcpy(head.mark, kMark.data(), kMark.size());
   std::memcpy(record.data(), &head, sizeof head);
   head.sum = checksum(record);
   std::memcpy(record.data(), &head, sizeof head);
@@ -64,7 +69,9 @@ Found read_back(std::string_view bytes, const std::function<void(Change)>& each)
     }
     found.good += record.size();
   }
-  for (std::size_t at = found.good + 1; at < bytes.size() && !found.damaged; ++at) {
+  // What is left does not check out. Is there a whole record anywhere behind it?
+  for (std::size_t at = bytes.find(kMark, found.good + 1); at != bytes.npos && !found.damaged;
+       at = bytes.find(kMark, at + 1)) {
     found.damaged = !whole(bytes.substr(at)).empty();
   }
   return found;
