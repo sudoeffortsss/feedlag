@@ -5,7 +5,9 @@
     python -m scheduler.drills scheduler 20   kill -9 the scheduler and leave half a record behind
     python -m scheduler.drills npm 20         npm tells one worker to wait for 60 seconds
 
-Four workers, an npm that takes half a second to answer, and five new jobs a second all the time.
+Four workers, an npm that takes half a second to answer, and five new jobs a second all the time. In
+the last drill it is one new job a second and at most ten questions, because without a limit all
+four workers would ask in the same instant. In real use there always is one.
 Two books are compared at the end: what the workers wrote down, and the scheduler's own journal.
 """
 
@@ -65,10 +67,10 @@ class Npm:
 
 
 class Stage:
-    def __init__(self, home: Path) -> None:
-        self.npm, self.log, self.rng = Npm(), home / "log", random.Random(1)
+    def __init__(self, home: Path, every: float = 0.2, per_second: float = 0) -> None:
+        self.npm, self.log, self.rng, self.every = Npm(), home / "log", random.Random(1), every
         self.log.touch()
-        self.scheduler = Scheduler(home)
+        self.scheduler = Scheduler(home, per_second=per_second)
         self.workers: dict[str, Process] = {}
         self.born = 0
         for _ in range(4):
@@ -85,7 +87,7 @@ class Stage:
         self.workers[name] = worker(self.scheduler.address, name, self.log, npm=self.npm.address)
 
     def _feed(self) -> None:
-        while not self.closing.wait(0.2):
+        while not self.closing.wait(self.every):
             package = f"package-{len(self.promised)}"
             self.queue.put([Update(package, 1, 1, False, time.time())], 0)
             self.promised.append(package)  # only now, because only now it is a promise
@@ -218,6 +220,8 @@ def kill_scheduler(stage: Stage) -> dict[str, float]:
 
 
 def npm_says_wait(stage: Stage) -> dict[str, float]:
+    while stage.queue.counts().ready:  # what has piled up during the last break
+        time.sleep(0.1)
     stage.npm.said_so_at, stage.npm.wants_a_break = 0.0, True
     while not stage.npm.said_so_at:
         time.sleep(0.01)
@@ -243,7 +247,8 @@ DRILLS = {
 def main() -> int:
     kind, times = sys.argv[1], int(sys.argv[2])
     home = Path(tempfile.mkdtemp(prefix=f"drill-{kind}-"))
-    stage, measured = Stage(home), list[dict[str, float]]()
+    stage = Stage(home, every=1.0, per_second=10) if kind == "npm" else Stage(home)
+    measured = list[dict[str, float]]()
     try:
         time.sleep(3)
         for n in range(times):
