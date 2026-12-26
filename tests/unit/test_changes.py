@@ -46,6 +46,12 @@ def test_first_time_seen_but_a_version_came_out_while_we_were_watching() -> None
     ]
 
 
+def test_a_version_from_the_second_we_started_is_not_news() -> None:
+    new = BASE | {"1.2.0": (T0, manifest("bob"))}
+    assert found(None, rec(4, new)) == []
+    assert kinds(None, rec(4, BASE | {"1.2.0": (T0 + 1, manifest("bob"))})) == ["new_publisher"]
+
+
 def test_quiet_for_a_year_and_then_a_release() -> None:
     late = (T0 - 5 * DAY) + 365 * DAY
     assert kinds(rec(3, BASE), rec(4, BASE | {"1.1.1": (late, manifest())})) == ["woke_up"]
@@ -102,6 +108,7 @@ def test_the_whole_package_goes_and_comes_back() -> None:
     assert [c["kind"] for c in first] == ["package_removed"]
     stored = changes.merge(old, gone, first)
     assert [x["v"] for x in stored["versions"]] == ["1.0.0", "1.1.0"]  # the evidence stays
+    assert (stored["latest"], stored["owners"]) == ("1.1.0", old["owners"])
     assert stored["gone_at"] == T0 + 9
     back = rec(6, {"1.0.0": BASE["1.0.0"]})
     assert kinds(stored, back) == ["package_returned", "version_removed"]

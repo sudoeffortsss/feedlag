@@ -154,6 +154,13 @@ def test_a_second_poller_is_noticed(world: World) -> None:
         two.step()
 
 
+def test_two_pollers_that_start_at_the_same_moment(world: World) -> None:
+    one, two = world.poller(), world.poller()
+    one.step()
+    with pytest.raises(SomeoneElseIsReading, match="while we were starting"):
+        two.step()
+
+
 def test_a_long_backlog_is_read_page_after_page(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -303,3 +310,32 @@ def test_a_quiet_feed_still_leaves_a_trail(world: World) -> None:
     assert position is not None
     assert position.trail[0][0] > START + 700
     assert (position.seen, position.read_at) == (1, position.trail[-1][0])
+
+
+def test_the_two_things_a_person_has_to_look_at_end_the_program(world: World) -> None:
+    """Anything else is waited out. Going on after one of these would do damage."""
+    world.poller().run_once()
+    world.ledger.position = Position(50_000_000, START, ((START, 50_000_000),))
+    with pytest.raises(FeedWentBackwards):
+        turns(world, world.poller(), 3, lambda _: None)
+    world.ledger.position = Position(world.npm.head(), START, ((START, world.npm.head()),))
+    ours = world.poller()
+
+    def another_poller(_: int) -> None:
+        world.publish("a", world.clock.now())
+        world.clock.time += 1
+        world.poller().step()
+
+    with pytest.raises(SomeoneElseIsReading):
+        turns(world, ours, 3, another_poller)
+
+
+def test_looking_back_at_a_stretch_that_is_empty_by_now(world: World) -> None:
+    """Every package in it has changed again and moved on. That must not become an endless loop."""
+    poller = world.poller()
+    poller.run_once()
+    world.publish("a", START + 1)
+    world.clock.time = START + 15
+    poller.step()
+    world.npm.lines.clear()
+    assert poller.reread() == 0

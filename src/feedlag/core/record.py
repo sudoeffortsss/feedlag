@@ -48,10 +48,6 @@ class Record(TypedDict):
     changed_at: int  # when the last of those changes happened, 0 if there are none
 
 
-class BadDocument(ValueError):
-    """npm answered 200 but the body is not a package document we can read."""
-
-
 def seconds(stamp: object) -> int:
     """ "2026-12-25T20:33:16.823Z" -> 1798230796. Anything unreadable becomes 0."""
     if not isinstance(stamp, str):
@@ -89,10 +85,10 @@ def _version(v: str, manifest: Mapping[str, Any], at: int, people: People) -> Ve
 
 
 def build(document: Mapping[str, Any], people: People) -> Record:
-    """The record for one full npm document. The same document always gives the same record."""
-    name, rev = document.get("name") or document.get("_id"), document.get("_rev")
-    if not isinstance(name, str) or not isinstance(rev, str):
-        raise BadDocument("no name or no revision")
+    """The record for one full npm document. The same document always gives the same record.
+
+    The name and the revision have been looked at before, in `answers.read`.
+    """
     times = document.get("time")
     times = times if isinstance(times, Mapping) else {}
     manifests = document.get("versions")
@@ -106,8 +102,8 @@ def build(document: Mapping[str, Any], people: People) -> Record:
         if isinstance(m, Mapping)
     ]
     return {
-        "_id": name,
-        "rev": number(rev),
+        "_id": document.get("name") or document["_id"],
+        "rev": number(document["_rev"]),
         "modified": seconds(times.get("modified")),
         "latest": str(tags.get("latest") or "") if isinstance(tags, Mapping) else "",
         "owners": sorted({people.mark(n) for p in owners if (n := _name(p))})

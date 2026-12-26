@@ -109,6 +109,28 @@ def test_what_counts_as_running_on_install(made: dict, expected: bool) -> None: 
     assert kept["versions"][0]["script"] is expected
 
 
+@pytest.mark.parametrize("stamp", [None, 5, "", "yesterday", "2026-13-01T00:00:00Z"])
+def test_a_time_we_cannot_read_is_zero(stamp: object) -> None:
+    assert record.seconds(stamp) == 0
+    assert record.seconds("2026-12-25T20:33:16.823Z") == 1_798_230_796
+
+
+def test_documents_from_the_early_days() -> None:
+    """Whatever is missing or has an odd shape is left empty. The rest still counts."""
+    odd = {"_id": "p", "_rev": "7-a", "versions": {"0.1.0": {}, "0.2.0": "?"}, "time": "long ago"}
+    kept = record.build(odd, PEOPLE)
+    assert (kept["_id"], kept["rev"], kept["latest"], kept["owners"]) == ("p", 7, "", [])
+    assert (kept["modified"], kept["changed_at"], kept["gone_at"]) == (0, 0, None)
+    assert kept["versions"] == [{"v": "0.1.0", "at": 0, "by": "", "script": False, "proof": False}]
+
+
+def test_published_again_after_being_taken_down() -> None:
+    """The document can still say when it was unpublished. With versions in it, it is there."""
+    back = document("p", 9, {"2.0.0": (6 * DAY, manifest())})
+    back["time"]["unpublished"] = {"time": "2026-12-25T20:33:16.823Z"}
+    assert record.build(back, PEOPLE)["gone_at"] is None
+
+
 def test_a_whole_package_taken_down() -> None:
     kept = record.build(unpublished("p", 9, 5 * DAY), PEOPLE)
     assert (kept["rev"], kept["gone_at"], kept["versions"]) == (9, 5 * DAY, [])

@@ -18,7 +18,7 @@ from . import metrics
 from .core import answers, changes, waits
 from .core.answers import Answer, Kind
 from .core.people import People
-from .core.record import BadDocument, Record, build, taken_down
+from .core.record import Record, build, taken_down
 from .ports import Clock, Entry, Job, Ledger, Npm, Queue, Raw, Records, State, Update
 
 log = logging.getLogger("feedlag.worker")
@@ -113,8 +113,9 @@ class Worker:
             if answer.document is not None:
                 try:
                     fresh = build(answer.document, self.people)
-                except BadDocument as error:
-                    return answers.broken(str(error)), None
+                except (LookupError, TypeError, ValueError, AttributeError) as error:
+                    detail = f"{type(error).__name__}: {error}"[:200]
+                    return Answer(Kind.BROKEN, detail=detail), None
                 return replace(answer, document=None), fresh
         if answer.kind is Kind.GONE:
             return answer, taken_down(update.package, update.rev, int(update.seen_at))

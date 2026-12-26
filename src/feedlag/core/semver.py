@@ -28,12 +28,6 @@ def key(version: str) -> Key | None:
     return int(major), int(minor), int(patch), 0 if pre else 1, parts
 
 
-def is_release(version: str) -> bool:
-    """True for 1.2.3, False for 1.2.3-beta.1 and for anything that is not semver."""
-    parsed = key(version)
-    return parsed is not None and parsed[3] == 1
-
-
 def previous(version: str, others: Iterable[str]) -> str | None:
     """The highest version below `version`.
 

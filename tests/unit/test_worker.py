@@ -129,6 +129,20 @@ def test_a_body_that_never_makes_sense_is_parked_with_the_reason(box: OneBox, np
     assert box.queue.next_at() is None  # it does not stay on the queue
 
 
+def test_a_document_we_cannot_make_a_record_of(
+    box: OneBox, npm: FakeNpm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Then something is wrong with this one package, and the others should not wait for a day."""
+
+    def confused(*_: object) -> Record:
+        raise TypeError("versions is a number")
+
+    monkeypatch.setattr("feedlag.worker.build", confused)
+    npm.change(pad(5), START + 20)
+    box.run(START + 60)
+    assert line(box).reason == "broken 4 times: TypeError: versions is a number"
+
+
 def test_404_forever_is_parked_after_sixteen_questions(box: OneBox, npm: FakeNpm) -> None:
     npm.change(pad(5), START + 20, ready_after=10 * DAY)
     box.run(START + 60)

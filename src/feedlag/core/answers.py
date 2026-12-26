@@ -71,10 +71,6 @@ def read(
     return Answer(Kind.READY, document, found)
 
 
-def broken(detail: str) -> Answer:
-    return Answer(Kind.BROKEN, detail=detail)
-
-
 def _seconds(value: str | None) -> float | None:
     """Retry-After is usually a number of seconds. The date form is rare; treat it as not given."""
     try:
