@@ -31,9 +31,9 @@ def main() -> None:
                 time.sleep(float(seconds))
                 reply = npm.document(job.update.package) if npm else Reply(200)
                 if reply.status == 200:
-                    before = queue.too_late
+                    before = queue.no_longer_ours
                     queue.done(job)
-                    note("finished" if queue.too_late == before else "came too late with")
+                    note("finished" if queue.no_longer_ours == before else "no longer had")
                 else:
                     queue.later(job, float(reply.retry_after or 1))
                     note("put back")

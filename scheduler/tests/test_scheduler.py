@@ -161,7 +161,7 @@ def test_a_frozen_worker_loses_its_job_and_its_answer_comes_too_late(
         [job] = queue.take(1)
         assert job.update == up()
         frozen.thaw()
-        eventually(lambda: "came too late with" in log.read_text())
+        eventually(lambda: "no longer had" in log.read_text())
         [mine] = [w for w in queue.look().workers if w.name == "other"]
         assert [held.ticket for held in mine.holding] == [int(job.receipt)], "still ours"
         queue.done(job)
@@ -182,7 +182,7 @@ def test_the_scheduler_itself_is_frozen_and_nobody_loses_a_job_for_it(
     scheduler.thaw()
     assert other.take(1) == []
     busy.done(job)
-    assert busy.too_late == 0
+    assert busy.no_longer_ours == 0
     assert busy.counts().held == 0
 
 

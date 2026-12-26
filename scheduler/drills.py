@@ -6,6 +6,7 @@
     python -m scheduler.drills npm 20         npm tells one worker to wait for 60 seconds
 
 Four workers, an npm that takes half a second to answer, and five new jobs a second all the time.
+Two books are compared at the end: what the workers wrote down, and the scheduler's own journal.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from __future__ import annotations
 import json
 import random
 import statistics
+import struct
 import sys
 import tempfile
 import threading
@@ -28,6 +30,8 @@ from feedlag.ports import Update
 from .processes import Process, Scheduler, worker
 
 FROZEN_FOR, BREAK = 30.0, 60
+THROUGH = ("finished", "no longer had")  # the worker got to the end of the job
+PUT, DONE = 1, 5  # kinds of change, see src/change.h
 
 
 class Npm:
@@ -64,7 +68,7 @@ class Stage:
     def __init__(self, home: Path) -> None:
         self.npm, self.log, self.rng = Npm(), home / "log", random.Random(1)
         self.log.touch()
-        self.scheduler = Scheduler(home, slack=500)
+        self.scheduler = Scheduler(home)
         self.workers: dict[str, Process] = {}
         self.born = 0
         for _ in range(4):
@@ -122,20 +126,45 @@ class Stage:
             time.sleep(0.02)
 
     def finish(self) -> tuple[int, list[str], list[str]]:
-        """Stop the new work and wait for the rest. Then: how many, never done, done twice."""
+        """Stop the new work and wait for the rest. Then: how many, never done, done twice.
+
+        A job is lost if no worker ever got through it, or if the scheduler never wrote down that it
+        is done. A worker that is told "no longer yours" cannot say which it was: the job went to
+        somebody else, or the scheduler died between writing "done" and answering.
+        """
         self.closing.set()
         self.feeder.join()
         while (left := self.queue.counts()).ready + left.held:
             time.sleep(0.2)
         time.sleep(0.5)  # for the last lines in the log
-        done = Counter(line["package"] for line in self.happened() if line["did"] == "finished")
-        lost = [package for package in self.promised if not done[package]]
-        return len(self.promised), lost, [package for package, times in done.items() if times > 1]
+        worked = {line["package"] for line in self.happened() if line["did"] in THROUGH}
+        done = finished_in(self.scheduler.journal)
+        lost = [p for p in self.promised if p not in worked or not done[p]]
+        return len(self.promised), lost, [p for p, times in done.items() if times > 1]
 
     def stop(self) -> None:
         self.closing.set()
         for process in [*self.workers.values(), self.scheduler]:
             process.stop()
+
+
+def finished_in(journal: Path) -> Counter[str]:
+    """How often each job was finished, read from the journal without the scheduler's help."""
+    data, at = journal.read_bytes(), len("feedlag journal 1\n")
+    names, done = dict[int, str](), Counter[str]()
+    while at < len(data):
+        _, length, _ = struct.unpack_from("<IIq", data, at)
+        at, end = at + 16, at + 16 + length
+        while at < end:
+            kind, slot, _, _ = struct.unpack_from("<BIqQ", data, at)
+            at += 21
+            if kind == PUT:
+                [size] = struct.unpack_from("<I", data, at + 25)
+                names[slot] = data[at + 29 : at + 29 + size].decode()
+                at += 29 + size
+            elif kind == DONE:
+                done[names.pop(slot)] += 1
+    return done
 
 
 # Each drill does its damage once and says what it measured.
@@ -162,7 +191,7 @@ def freeze_worker(stage: Stage) -> dict[str, float]:
     others = stage.wait_for("took", caught, at, not_by=name) - at
     time.sleep(max(0.0, at + FROZEN_FOR - time.time()))
     stage.workers[name].thaw()
-    late = stage.wait_for("came too late with", caught, at)
+    late = stage.wait_for("no longer had", caught, at)
     return {
         "seconds until others had its jobs": others,
         "answers that came too late": len(caught),
