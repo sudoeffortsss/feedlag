@@ -85,7 +85,7 @@ def kill_poller(stage: Stage, rng: random.Random, seconds: float) -> Hit:
     pages = stage.npm.pages
     while not pages.empty():
         pages.get()
-    while not (page := pages.get()).updates:
+    while not (page := pages.get()[1]).updates:
         pass
     time.sleep(rng.uniform(0, 0.05))
     at = kill(stage.poller)
@@ -138,7 +138,10 @@ def cut_network(stage: Stage, rng: random.Random, seconds: float) -> Hit:
 def fill_disk(stage: Stage, rng: random.Random, seconds: float) -> Hit:
     """Not a byte left where the queue, the ledger, the records and the logs are."""
     stage.someone_busy(rng)
-    at, filler, before = time.time(), stage.home / "full", stage.ledger.load_position()
+    before, pages, filler = stage.ledger.load_position(), stage.npm.pages, stage.home / "full"
+    while not pages.empty():
+        pages.get()
+    at = time.time()
     until = at + seconds / stage.setup.speed
     while time.time() < until:
         fill_up(filler)  # again and again, because a program that dies leaves room behind
@@ -148,9 +151,14 @@ def fill_disk(stage: Stage, rng: random.Random, seconds: float) -> Hit:
 
     assert before is not None
     assert after is not None
-    passed = [u for u in stage.npm.npm.page(before.seq, 1_000_000).updates if u.seq <= after.seq]
-    missing = len(passed) - len(stage.ledger.known(passed))
-    note = f"the poller went past {missing} updates it had not kept" if missing else ""
+    passed: list[Update] = []  # what it was given on its way forward, and then left behind
+    while not pages.empty():
+        since, page = pages.get()
+        if since >= before.seq and page.last_seq <= after.seq:
+            passed += page.updates
+    kept = stage.ledger.known(passed)
+    missing = {(u.package, u.rev) for u in passed} - kept
+    note = f"the poller went past {len(missing)} updates it had not kept" if missing else ""
     return Hit(at, waiting, signs=(OUR_SIDE,), note=note)
 
 

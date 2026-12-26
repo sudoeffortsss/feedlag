@@ -49,7 +49,8 @@ class NpmServer:
         self.reachable = threading.Event()  # while cleared, questions arrive and nothing comes back
         self.reachable.set()
         self.asked: list[Asked] = []
-        self.pages: queue.SimpleQueue[Page] = queue.SimpleQueue()  # each page, once it is sent
+        # Each page once it is sent, and the place in the feed it was asked for.
+        self.pages: queue.SimpleQueue[tuple[int, Page]] = queue.SimpleQueue()
         server, rng = self, random.Random(1)
 
         class Handler(_Client):
@@ -85,7 +86,8 @@ class NpmServer:
         if "descending" in query:
             self._send(client, 200, {"results": [{"seq": self.npm.head()}]}, "feed")
             return
-        page = self.npm.page(int(query["since"][0]), int(query["limit"][0]))
+        since = int(query["since"][0])
+        page = self.npm.page(since, int(query["limit"][0]))
         lines = [
             {
                 "seq": u.seq,
@@ -96,7 +98,7 @@ class NpmServer:
             for u in page.updates
         ]
         self._send(client, 200, {"results": lines, "last_seq": page.last_seq}, "feed")
-        self.pages.put(page)
+        self.pages.put((since, page))
 
     def _document(self, client: _Client, package: str) -> None:
         if self.busy is not None:
