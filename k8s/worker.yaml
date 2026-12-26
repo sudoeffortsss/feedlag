@@ -1,0 +1,95 @@
+# Do the updates. Any of them can disappear at any moment: the queue gives its updates to another.
+#
+# A Deployment and not a StatefulSet. When a machine is simply gone, a StatefulSet waits for it for
+# ever, because it will not start a second pod with the same name.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  namespace: feedlag
+spec:
+  replicas: 3
+  revisionHistoryLimit: 5
+  # One at a time, and each has to be fine for a minute before the next one goes. release/roll.py
+  # stretches that minute while the first worker with a new version is on trial.
+  minReadySeconds: 60
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 0, maxUnavailable: 1}
+  selector:
+    matchLabels: {program: worker}
+  template:
+    metadata:
+      labels: {program: worker}
+    spec:
+      # Told to stop, a worker finishes what it has in its hands. That can take the 10 seconds it
+      # listens to the queue, 10 to reach npm, and 60 without a byte from npm. AWS gives two minutes
+      # of warning before it takes a spare machine back, so it has to fit in those.
+      terminationGracePeriodSeconds: 100
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - {key: node-role.kubernetes.io/control-plane, operator: DoesNotExist}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {program: worker}
+      tolerations: # see poller.yaml
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: worker
+          image: feedlag
+          command: [feedlag, work]
+          envFrom:
+            - configMapRef: {name: feedlag}
+            - secretRef: {name: feedlag}
+          env:
+            # npm calls five million requests a month unreasonable. That is 1.9 a second for
+            # everything together, so with more workers each has to ask less often.
+            - {name: FEEDLAG_NPM_PER_SECOND, value: "0.5"}
+            - {name: FEEDLAG_METRICS_PORT, value: "9100"}
+            - name: FEEDLAG_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+          ports:
+            - {name: metrics, containerPort: 9100}
+          # A frozen process does not answer. After half a minute it is replaced.
+          livenessProbe:
+            httpGet: {path: /metrics, port: metrics}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet: {path: /metrics, port: metrics}
+            periodSeconds: 5
+            timeoutSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            # The largest document we have seen is 78.6 MB. Opened up it takes several times that.
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+---
+# When machines are emptied on purpose, one worker at a time.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: worker
+  namespace: feedlag
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {program: worker}

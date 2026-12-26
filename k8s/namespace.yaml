@@ -1,0 +1,8 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: feedlag
+  labels:
+    # The cluster turns away any pod here that asks for root or for the machine itself.
+    pod-security.kubernetes.io/enforce: restricted

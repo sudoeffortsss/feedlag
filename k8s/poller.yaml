@@ -1,0 +1,63 @@
+# Reads the feed. There must only ever be one: a second one would find that our place in the feed
+# moved without it, and stop.
+#
+# `image: feedlag` stands for the version that is running. put.sh fills in the real one.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: poller
+  namespace: feedlag
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # the old one is gone before the new one starts
+  selector:
+    matchLabels: {program: poller}
+  template:
+    metadata:
+      labels: {program: poller}
+    spec:
+      affinity:
+        nodeAffinity:
+          # Rather on the machine that is always on. It is a wish, so one machine alone works too.
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - {key: node-role.kubernetes.io/control-plane, operator: Exists}
+      tolerations:
+        # Kubernetes waits five minutes before it gives up on a machine. Half a minute will do:
+        # nothing here is on the machine, so starting again somewhere else is always safe.
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+      automountServiceAccountToken: false # no program of ours talks to Kubernetes
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: poller
+          image: feedlag
+          command: [feedlag, poll]
+          envFrom:
+            - configMapRef: {name: feedlag}
+            - secretRef: {name: feedlag}
+          env:
+            - {name: FEEDLAG_NPM_PER_SECOND, value: "0.25"}
+            - {name: FEEDLAG_METRICS_PORT, value: "9100"}
+            - name: FEEDLAG_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+          ports:
+            - {name: metrics, containerPort: 9100}
+          livenessProbe:
+            httpGet: {path: /metrics, port: metrics}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}

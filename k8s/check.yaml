@@ -1,0 +1,45 @@
+# Once a day: ask npm again and compare everything of the last 26 hours. It fails if one update is
+# missing. No second attempt, because a failure here is something a person has to see.
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: check
+  namespace: feedlag
+spec:
+  schedule: "15 6 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 7
+  failedJobsHistoryLimit: 7
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels: {program: check}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: check
+              image: feedlag
+              command: [feedlag, check, --hours, "26"]
+              envFrom:
+                - configMapRef: {name: feedlag}
+                - secretRef: {name: feedlag}
+              env:
+                - {name: FEEDLAG_NPM_PER_SECOND, value: "0.1"}
+              resources:
+                requests: {cpu: 100m, memory: 256Mi}
+                limits: {memory: 1Gi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}

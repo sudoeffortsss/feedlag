@@ -1,0 +1,119 @@
+# Collects the numbers and decides when to raise the alarm. It finds the programs by asking
+# Kubernetes which pods there are, so a replaced worker is on the graph without anyone doing a thing.
+# What counts as an alarm is in monitor/, which put.sh brings along.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus
+  namespace: feedlag
+data:
+  prometheus.yml: |
+    global: {scrape_interval: 15s, evaluation_interval: 15s}
+    rule_files: [/etc/prometheus/alarms/*.yml]
+    scrape_configs:
+      - job_name: feedlag
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces: {names: [feedlag]}
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_container_port_name]
+            regex: metrics
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+          - source_labels: [__meta_kubernetes_pod_label_program]
+            target_label: program
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: prometheus, namespace: feedlag}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: see-pods, namespace: feedlag}
+rules:
+  - {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: prometheus-sees-pods, namespace: feedlag}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: see-pods}
+subjects:
+  - {kind: ServiceAccount, name: prometheus, namespace: feedlag}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: prometheus, namespace: feedlag}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 5Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+  namespace: feedlag
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # two of them cannot share one disk
+  selector:
+    matchLabels: {program: prometheus}
+  template:
+    metadata:
+      labels: {program: prometheus}
+    spec:
+      serviceAccountName: prometheus
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - {key: node-role.kubernetes.io/control-plane, operator: Exists}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        fsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: prometheus
+          image: prom/prometheus:v3.17.0
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --storage.tsdb.path=/data
+            - --storage.tsdb.retention.time=30d
+            - --storage.tsdb.retention.size=4GB
+          ports:
+            - {name: http, containerPort: 9090}
+          readinessProbe:
+            httpGet: {path: /-/ready, port: http}
+          livenessProbe:
+            httpGet: {path: /-/healthy, port: http}
+          resources:
+            requests: {cpu: 50m, memory: 192Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: settings, mountPath: /etc/prometheus}
+            - {name: alarms, mountPath: /etc/prometheus/alarms}
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: settings
+          configMap: {name: prometheus}
+        - name: alarms
+          configMap: {name: alarms}
+        - name: data
+          persistentVolumeClaim: {claimName: prometheus}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: prometheus, namespace: feedlag}
+spec:
+  selector: {program: prometheus}
+  ports:
+    - {name: http, port: 9090, targetPort: http}
