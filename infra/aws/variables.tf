@@ -9,7 +9,7 @@ variable "account_id" {
 }
 
 variable "alert_email" {
-  description = "Who hears about it when the money spent passes the budget."
+  description = "Who gets the mails: when a month costs too much, and when the pipeline stands still."
   type        = string
 }
 

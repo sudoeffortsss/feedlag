@@ -9,6 +9,7 @@ One command builds it, one takes it down again.
 | a queue, a table, a bucket | the work to do, the ledger, and every raw line from npm. None of them is on a machine, so losing a machine loses no update |
 | a role for one GitHub workflow | it can put out one version and send no other command |
 | a budget | a mail when a month has cost more than you wanted |
+| a small function | looks at all this from outside every ten minutes, and mails when something stands still |
 
 No machine has an open port, and nobody has a long-lived key.
 
@@ -51,8 +52,26 @@ You need `tofu`, the `aws` command with a login, and a MongoDB address.
 
    ```sh
    cd infra/aws
+   ./pack-outside.sh   # puts the small function into one file
    tofu init -backend-config=path=$HOME/.feedlag-aws/terraform.tfstate
    tofu apply -var-file=$HOME/.feedlag-aws/feedlag.tfvars
+   ```
+
+4. AWS asks `alert_email` whether it wants the alarms. Click the link in that mail, then ring one on
+   purpose and see whether it arrives:
+
+   ```sh
+   aws cloudwatch set-alarm-state --alarm-name feedlag-NobodyLooked --state-value ALARM \
+     --state-reason "only a test"
+   ```
+
+   The link is good for two days. After that, apply again and AWS sends a new one. An alarm that was
+   ringing before you clicked does not call again, so look once, an hour after building. All five have
+   to say OK:
+
+   ```sh
+   aws cloudwatch describe-alarms --alarm-name-prefix feedlag- --output text \
+     --query 'MetricAlarms[].[AlarmName, StateValue]'
    ```
 
 A shell on the main machine, without a port or a key:
@@ -93,6 +112,39 @@ gh variable set MAIN_MACHINE --body "$(tofu output -raw main_machine)"
 
 From then on, `gh workflow run release` puts out whatever is on `main`. What happens on the machine
 is in `release/roll.py`.
+
+## Who notices when the main machine dies
+
+The alarms in `monitor/` do not: they run on that machine. They mail nobody either. They turn red on
+Prometheus' own page and stop a release. So every ten minutes a small function that is on none of
+our machines (`src/feedlag/outside.py`) looks at the table and the bucket. It asks four things:
+
+- How long ago did anybody read npm's feed?
+- How long has an update been due without a worker taking it?
+- How many updates are unfinished? With a wrong password for the database the workers try each one,
+  fail, and put it off again. So nothing is ever overdue, and only this number grows. In a hundred
+  minutes on the real feed at night it was never above 162, and 414 right after a break.
+- Of the lines that were kept 10 to 40 minutes ago, how many does the ledger not know?
+
+The limits are in `outside.tf`. This is how it behaves:
+
+- One bad look says nothing yet, two make an alarm. An alarm makes one mail. There is no second one
+  about the same thing until it was fine in between.
+- The poller runs on the main machine, so when that dies nobody reads the feed. The mail leaves 30 to
+  42 minutes later, if CloudWatch does what its manual says. Nobody has measured it.
+- When the function itself is silent, there is an alarm for that too, within the hour.
+- It cannot write to the table, and it cannot read the secrets or the records.
+- A release does not touch it. After a change in `src/feedlag`, pack and apply again, or it goes on
+  with the old code.
+
+It runs 4,320 times in 30 days. The runs, the timer, the alarms and the mails stay inside what AWS
+gives away every month: 1,000,000 runs, 14,000,000 wake-ups, 10 metrics, 10 alarms, 1,000 mails
+([Lambda](https://aws.amazon.com/lambda/pricing/),
+[EventBridge](https://aws.amazon.com/eventbridge/pricing/),
+[CloudWatch](https://aws.amazon.com/cloudwatch/pricing/),
+[SNS](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonSNS/current/us-east-1/index.json),
+read between December 23 and 26, 2026). What it reads is not free. That is part of the sum under
+[What it costs](#what-it-costs).
 
 ## If the workers do not come
 
@@ -150,9 +202,10 @@ and the ledger says that all is well.
 ## What has been tried, and what has not
 
 `make infra` builds all of this on a stand-in for AWS, runs the pipeline's own code against it with
-a worker's role, checks that this role can do nothing more, and takes it down again. The stand-in
-starts no machines. So the start scripts have been checked for mistakes, but they have never run,
-and none of this has been on a real account yet.
+a worker's role, checks that this role can do nothing more, and takes it down again. It does the
+same with the small function. The stand-in starts no machines and rings no alarms. So the start
+scripts have been checked for mistakes, but they have never run. The alarms listen to the right
+numbers, but no mail has ever come. And none of this has been on a real account yet.
 
 ## Good to know
 
@@ -170,7 +223,5 @@ and none of this has been on a real account yet.
   ```
 
   The workers follow by themselves. No update is lost. Prometheus starts with an empty history.
-- When an alarm in `monitor/` rings, it turns red on Prometheus' own page and it stops a release.
-  It does not send anybody a mail.
 - A machine that AWS took back would stay on the cluster's list for good. `forget-machines.sh`
   takes it off after it has been silent for ten to twenty minutes.

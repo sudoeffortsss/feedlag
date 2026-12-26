@@ -1,9 +1,8 @@
 """Look at the pipeline from outside the machines it runs on.
 
-The alarms in monitor/ run next to the pipeline, so when that machine dies they die with it. AWS
-wakes this function every ten minutes instead, see infra/aws/outside.tf. It only reads, holds no key
-and prints three numbers. CloudWatch compares them with the limits and sends the mail. So nothing
-here has to remember what was already said, and if this stops running, that is noticed too.
+The alarms in monitor/ die with the machine they run on. AWS wakes this one (infra/aws/outside.tf).
+It only reads, and prints four numbers. CloudWatch compares them with the limits and sends the mail.
+So nothing here has to remember what was already said, and if it stops running, that is noticed too.
 """
 
 from __future__ import annotations
@@ -29,6 +28,7 @@ def look(ledger: Ledger, raw: Raw, now: float) -> dict[str, float]:
     return {
         "MinutesFeedNotRead": (now - (place.read_at if place else 0.0)) / 60,  # never: since 1970
         "MinutesOverdue": max((status.overdue(e, now) for e in waiting), default=0.0) / 60,
+        "UpdatesOpen": len(waiting),  # MOST means that many or more
         "LinesWithoutEntry": len(kept.without_entry),
     }
 

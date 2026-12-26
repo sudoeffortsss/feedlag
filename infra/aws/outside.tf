@@ -1,25 +1,15 @@
-# Somebody outside. The alarms in monitor/ run on the main machine and die with it. This function is
-# on none of our machines: AWS wakes it, it looks (src/feedlag/outside.py) and prints three numbers,
-# and CloudWatch compares them with the limits here. An alarm mails when it starts to ring, and then
-# not again before it has stopped. So a whole night of trouble is one mail.
+# Somebody outside: a function that is on none of our machines. AWS wakes it, it looks at the table and
+# the bucket (src/feedlag/outside.py), and CloudWatch compares its numbers with the limits here. An
+# alarm mails when it starts to ring and not again before it has stopped, so a bad night is one mail.
 
 locals {
   outside = "${var.name}-outside"
   every   = 10 # minutes
-
   alarms = {
-    MinutesFeedNotRead = {
-      above = 10
-      mail  = "Nobody has read npm's feed for this many minutes. Look first whether the main machine answers. If it does, the log of the poller says whether npm is down or the poller stopped on purpose."
-    }
-    MinutesOverdue = {
-      above = 10
-      mail  = "An update was due this many minutes ago and no worker took it. Look first whether the workers are alive. If they are, there may be more to do than we may ask npm for."
-    }
-    LinesWithoutEntry = {
-      above = 0
-      mail  = "This many lines from npm's feed were kept, and the ledger does not know them. Look first whether the poller is down: it puts them in when it is back. If it is not, feedlag check prints which ones."
-    }
+    MinutesFeedNotRead = { above = 10, mail = "Nobody has read npm's feed for this many minutes. Look first whether the main machine answers. If it does, the log of the poller says whether npm is down or the poller stopped on purpose." }
+    MinutesOverdue     = { above = 10, mail = "An update was due this many minutes ago and no worker took it. Look first whether the workers are alive. If they are, there may be more to do than we may ask npm for." }
+    UpdatesOpen        = { above = 1000, mail = "This many updates are unfinished, and 2000 means 2000 or more. Look first at the log of a worker: does the database take what it writes? If it does, the workers are catching up after a break." }
+    LinesWithoutEntry  = { above = 0, mail = "This many lines from npm's feed were kept, and the ledger does not know them. Look first whether the poller is down: it puts them in when it is back. If it is not, feedlag check prints which ones." }
   }
 }
 
@@ -65,8 +55,8 @@ resource "aws_lambda_function" "outside" {
   runtime          = "python3.13"
   architectures    = ["arm64"]
   handler          = "feedlag.outside.handler"
-  filename         = "${path.module}/build/outside.zip" # from pack-outside.sh
-  source_code_hash = filebase64sha256("${path.module}/build/outside.zip")
+  filename         = "${path.module}/build/outside.zip"                            # from pack-outside.sh
+  source_code_hash = try(filebase64sha256("${path.module}/build/outside.zip"), "") # a destroy can do without
   memory_size      = 256
   timeout          = 300
   environment { variables = { FEEDLAG_TABLE = aws_dynamodb_table.ledger.name, FEEDLAG_BUCKET = aws_s3_bucket.raw.bucket } }
@@ -85,7 +75,6 @@ resource "aws_scheduler_schedule" "outside" {
 
 resource "aws_sns_topic" "trouble" { name = "${var.name}-trouble" }
 
-# AWS first asks this address whether it wants the mails. Until somebody says yes, none arrive.
 resource "aws_sns_topic_subscription" "trouble" {
   topic_arn = aws_sns_topic.trouble.arn
   protocol  = "email"
@@ -99,8 +88,8 @@ resource "aws_cloudwatch_metric_alarm" "outside" {
   namespace           = local.outside
   metric_name         = each.key
   statistic           = "Maximum"
-  period              = local.every * 60
-  evaluation_periods  = 2 # the first look comes before any machine is up, so one bad one is normal
+  period              = 2 * local.every * 60 # room for two looks, or a late one leaves a gap and the alarm rings twice
+  evaluation_periods  = 2                    # the first look comes before any machine is up, so one bad look is normal
   comparison_operator = "GreaterThanThreshold"
   threshold           = each.value.above
   treat_missing_data  = "ignore" # when nobody looks, only the next alarm rings

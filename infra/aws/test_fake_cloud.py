@@ -256,15 +256,17 @@ def test_the_look_from_outside(cloud: Cloud, role: Any, monkeypatch: Any, capsys
 
     client = role("outside")
     monkeypatch.setattr(outside, "boto3", SimpleNamespace(client=client))
-    settings = {**names, "AWS_LAMBDA_FUNCTION_NAME": made["FunctionName"]}
-    monkeypatch.setattr(outside, "os", SimpleNamespace(environ=settings))
+    names["AWS_LAMBDA_FUNCTION_NAME"] = made["FunctionName"]
+    monkeypatch.setattr(outside, "os", SimpleNamespace(environ=names))
     outside.handler({}, None)
     said = json.loads(capsys.readouterr().out)
     assert said["LinesWithoutEntry"] == 1
     assert 2 <= said["MinutesOverdue"] < 3
+    assert 0 <= said["_aws"]["Timestamp"] - int(now * 1000) < 60_000
     [group] = said["_aws"]["CloudWatchMetrics"]
-    told = {(group["Namespace"], metric["Name"]) for metric in group["Metrics"]}
-    assert told == {(alarm["Namespace"], alarm["MetricName"]) for alarm in alarms}
+    assert all(a["AlarmActions"] and a["EvaluationPeriods"] > 1 for a in alarms)
+    told = {(group["Namespace"], m["Name"], str(group["Dimensions"])) for m in group["Metrics"]}
+    assert told == {(a["Namespace"], a["MetricName"], str([a["Dimensions"]])) for a in alarms}
 
     ledger = DynamoLedger(client("dynamodb"), names["FEEDLAG_TABLE"])
     raw = S3Raw(client("s3"), names["FEEDLAG_BUCKET"])
@@ -284,9 +286,8 @@ def test_the_packed_look_has_all_it_needs(cloud: Cloud) -> None:
     """Except boto3, which AWS adds, and orjson, which is there but for another processor."""
     code = """if True:
         import orjson, sys; sys.path.insert(0, "build/outside.zip")
-        import feedlag.outside, prometheus_client
-        assert "outside.zip" in feedlag.outside.__file__ and "pymongo" not in sys.modules
-        assert "outside.zip" in prometheus_client.__file__"""
+        import feedlag.outside as a, prometheus_client as b
+        assert a.__file__[:5] == b.__file__[:5] == "build" and "pymongo" not in sys.modules"""
     subprocess.run([sys.executable, "-I", "-c", code], cwd=cloud.folder / "infra/aws", check=True)
 
 
