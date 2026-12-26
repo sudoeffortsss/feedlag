@@ -1,6 +1,7 @@
 """One update from start to end, and everything that can go wrong on the way."""
 
 import threading
+from typing import Any
 
 import pytest
 
@@ -182,6 +183,53 @@ def test_a_worker_that_dies_is_noticed_and_the_update_still_finishes(
     assert "worker-that-dies never came back" in [event for _, event in entry.log]
     assert entry.settled_at is not None
     assert entry.settled_at - entry.update.seen_at == 21 + 180  # when the queue gave it out again
+
+
+class PowerCut(BaseException):
+    """Not an Exception, so nothing in the program can catch it by accident."""
+
+
+STEPS = ["raw.keep_record", "records.save", "ledger.settle", "queue.done"]
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+@pytest.mark.parametrize("where", STEPS)
+def test_a_worker_can_die_at_any_step(
+    box: OneBox,
+    npm: FakeNpm,
+    clock: JumpClock,
+    monkeypatch: pytest.MonkeyPatch,
+    where: str,
+    when: str,
+) -> None:
+    """Three minutes later somebody else gets the message and finishes what the first one began."""
+    npm.change(pad(4), START + 1)
+    box.run(START + 60)
+    update = npm.change(pad(5, {"1.1.0": (START + 100, manifest("bob"))}), START + 100)
+    clock.time = START + 130
+    box.queue.put([update], 0)
+
+    part, method = where.split(".")
+    target = getattr(box, part)
+    real = getattr(target, method)
+
+    def cut(*args: Any, **how: Any) -> None:
+        if when == "after":
+            real(*args, **how)
+        raise PowerCut
+
+    [job] = box.queue.take(1)
+    with monkeypatch.context() as patched:
+        patched.setattr(target, method, cut)
+        with pytest.raises(PowerCut):
+            box.worker("worker-that-dies").handle(job)
+
+    clock.time += 181
+    box.run(0)
+    assert line(box).state is State.RECORDED  # a line that stays open for ever is a loss as well
+    named = [c["kind"] for c in held(box)["changes"]]
+    assert named == ["woke_up", "new_publisher"]  # each of them once
+    assert box.queue.next_at() is None
 
 
 def test_an_update_that_kills_every_worker_is_parked(

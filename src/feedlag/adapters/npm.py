@@ -35,7 +35,7 @@ class Pace:
 
     def __init__(self, per_second: float) -> None:
         if per_second <= 0:
-            raise ValueError("npm must be asked less than once a second, but not never")
+            raise ValueError(f"{per_second} requests a second is not a pace")
         self._gap, self._next, self._lock = 1 / per_second, 0.0, threading.Lock()
         self.turns = 0
 

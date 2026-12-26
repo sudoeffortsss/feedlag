@@ -3,9 +3,10 @@
 Writes down every update to the public npm registry, and checks against npm that none is missing.
 
 npm says that a package has changed before the details can be fetched. Ask right away and you get
-the copy from before the update, with a friendly 200, or a 404 for a package that was just born. In
-a five-minute recording that happened to 29 of 74 updates. feedlag knows which revision it is
-waiting for, asks again until it has that one, and never writes down an older copy.
+the copy from before the update, with a friendly 200, or a 404 for a package that was just born. We
+asked about 400 updates within seconds of their announcement: 38 times it was the older copy, 31
+times a 404. feedlag knows which revision it is waiting for, asks again until it has that one, and
+never writes down an older copy.
 
 ## Run it
 
@@ -61,8 +62,8 @@ disappear. npm deletes the details of a removed version. Here they stay.
 
 | What was tried | Result | Try it yourself |
 |---|---|---|
-| Every update handled the moment it is heard | 29 of 74 wrong | `python -m tools.right_away release/tapes/*.gz` |
-| The same updates through the pipeline | 0 of 74 wrong | the same command |
+| Half a minute of real traffic, in which many packages that belong together came out at once: each update handled the moment it is heard | 29 of 74 wrong | `python -m tools.right_away release/tapes/2026-12-25-74-updates.jsonl.gz` |
+| The same traffic through the pipeline | 0 of 74 wrong | the same command |
 | Each message three times, in any order | the records are the same, byte for byte | `pytest tests/unit/test_whole_run.py` |
 | Killed, frozen and cut off while it works | see [drills](drills/) | `python -m drills kill-worker --times 20` |
 

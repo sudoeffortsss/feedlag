@@ -69,7 +69,7 @@ def test_turns_are_evenly_spaced_across_threads() -> None:
 
 @pytest.mark.parametrize("wrong", [0, -0.025])
 def test_never_or_less_than_never_is_not_a_pace(wrong: float) -> None:
-    with pytest.raises(ValueError, match="not never"):
+    with pytest.raises(ValueError, match="is not a pace"):
         Pace(wrong)
 
 

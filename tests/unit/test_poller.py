@@ -96,7 +96,7 @@ def test_the_power_can_go_at_any_step(
         with pytest.raises(PowerCut):
             dying.step()
 
-    world.poller().run_once()
+    world.poller().step()  # only forward: the look back would hide a page that was skipped
     assert set(world.queued()) == {"p0", "p1", "p2"}  # twice is fine, missing is not
     assert {p for p, _ in world.ledger.lines} == {"p0", "p1", "p2"}
 

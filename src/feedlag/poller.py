@@ -76,8 +76,9 @@ class Poller:
     def reread(self) -> int:
         """Read the last ten minutes again.
 
-        Some lines appear behind a place we have already passed: 11 of 2,035 in the 35 minutes we
-        watched for them. If a line there has no ledger entry, it is one of those.
+        Some lines appear behind a place we have already passed: 100 of 17,012 in the five hours we
+        watched for them, none more than 30 seconds late. If a line there has no ledger entry, it is
+        one of those.
         """
         if self.position is None or not self.position.trail:
             return 0
