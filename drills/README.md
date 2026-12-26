@@ -4,17 +4,19 @@ One command starts the whole pipeline on this machine, breaks one thing for real
 working, waits until it has recovered, and then counts what is missing.
 
 ```bash
-python -m drills kill-worker --times 20
+make env                                              # once
+.venv/bin/python -m drills kill-worker --speed 10     # a minute and a half, to see it work
+.venv/bin/python -m drills kill-worker --times 20     # a quarter of an hour, like the numbers below
 ```
 
-It prints one line: when, what was broken, how many updates were caught in it, how many seconds until
-the last of those was done, and how many updates were lost. `python -m drills --help` has all the options. `--speed 10`
-makes every wait ten times shorter, for trying things out.
+It needs MongoDB on this machine. It prints one line: when, what was broken, how many updates were
+caught in it, how many seconds until the last of those was done, and how many updates were lost.
+`--speed 10` makes every wait ten times shorter. `--help` has all the options.
 
 | Drill | What really happens |
 |---|---|
 | `kill-worker` | `kill -9` on a worker that has an update in its hands |
-| `freeze-worker` | a worker is stopped in the middle of a step for longer than the queue waits for it. When it wakes up, somebody else has finished its update |
+| `freeze-worker` | a worker is stopped in the middle of a step for longer than the queue waits for it. When it wakes up, somebody else should have finished its update |
 | `kill-poller` | `kill -9` on the poller just after npm handed it a page, so it dies between two of its four steps |
 | `stop-database` | `kill -9` on MongoDB, and nothing there for two minutes |
 | `cut-network` | for two minutes the database and npm neither refuse nor answer. A program has to notice by itself that it is waiting for nothing |
@@ -35,9 +37,13 @@ written into its ledger, and its status page shows it.
 The programs are the real ones, each in its own process: `feedlag poll`, `feedlag work`, MongoDB. npm
 is played by a small server that says what npm would say, late documents, 404s for new packages and
 all, in the proportions we measured on 2026-12-24. With `--tape` it plays back a recording of the real
-npm instead (`tools/tape.py`). The queue and the ledger are files on this machine.
-With `--aws` they are SQS and DynamoDB, on a stand-in that keeps them in memory. With
+npm instead (`tools/tape.py`). The queue and the ledger are files on this machine. With `--aws` they are
+SQS and DynamoDB, on a stand-in that keeps them in memory. With
 `--scheduler scheduler/build/plain/scheduler` the queue is our own scheduler.
+
+A frozen worker shows where files are not the same thing as DynamoDB. If it is frozen in the middle of a
+write, it still holds the lock on the ledger file, and everybody waits until it wakes up. A killed worker
+lets go. So freezing is only a fair test with `--aws`.
 
 ## How we know that nothing was lost
 
