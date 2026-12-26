@@ -83,7 +83,7 @@ form button { background: var(--blue); color: #fff; border: 0; border-radius: 6p
 
   <section class="card">
     <h2>Broken on purpose</h2>
-    <p class="soft small">Programs get killed, frozen and cut off while updates come in. Then everything is compared again.</p>
+    <p class="soft small">Not this one. A second copy of everything is started, its programs get killed, frozen and cut off while updates come in, and then it is counted what is missing.</p>
     <div class="scroll"><table id="drills"></table></div>
   </section>
 
@@ -248,7 +248,7 @@ function show(s) {
     'The first comparison comes a quarter of an hour after the start.')
   table('drills', [['When'], ['What'], ['Back after', 1], ['Lost', 1]],
     s.drills.map(d => [when(d.at), d.what, d.recovered_in === null ? 'never' : lasted(d.recovered_in), `${count(d.lost)} of ${count(d.updates)}`]),
-    'Nothing has been broken here yet.')
+    'Nothing has been broken yet.')
   table('changes', [['When'], ['Package'], ['What']], s.changes.map(c => [when(c.at), named(c.package), change(c)]), 'Nothing found yet.')
   table('aside', [['Heard'], ['Package'], ['Why']], s.set_aside.map(p => [when(p.seen_at), named(p.package), p.why]), 'Nothing is set aside.')
 }
