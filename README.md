@@ -92,7 +92,9 @@ a verdict: people do hand packages over.
 - npm's feed shows only the last change of each package. If one changes again before we have looked,
   nobody ever sees the first. We look every 15 seconds. A line that npm writes down late is seen when
   we look back, within five minutes. "None is missing" means every update the feed has shown us.
-- People are never named. Who published a version is stored as a mark made with a secret key.
+- Who published a version, and who owns a package, is stored as a mark made with a secret key and not
+  as a name. The name of a package is kept as it is, and in `@ann/tool` the first half can be a
+  person's account.
 - npm calls every project that publishes from GitHub "GitHub Actions". Which repository a version was
   built from is not stored here, so a package that is suddenly published from somebody else's
   repository looks the same as before.

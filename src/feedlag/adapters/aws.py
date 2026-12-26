@@ -54,7 +54,7 @@ class SqsQueue:
                 }
                 for i, update in enumerate(ten)
             }
-            for attempt in range(4):
+            for pause in (0.2, 0.4, 0.8, 0.0):
                 sent = self.client.send_message_batch(
                     QueueUrl=self.url,
                     Entries=list(left.values()),  # type: ignore[arg-type]
@@ -62,7 +62,7 @@ class SqsQueue:
                 left = {bad["Id"]: left[bad["Id"]] for bad in sent.get("Failed", [])}
                 if not left:
                     break
-                time.sleep(0.2 * 2**attempt)
+                time.sleep(pause)
             refused += [ten[int(i)] for i in left]
         if refused:
             raise NotQueued(refused)
@@ -410,7 +410,10 @@ class DynamoLedger:
                     "ConsistentRead": True,
                 }
             }
-            while ask:  # DynamoDB may answer only part of the question
+            pause = 0.0
+            while ask:  # when DynamoDB has too much to do, it answers only part of the question
+                time.sleep(pause)
+                pause = min(1.0, 2 * pause or 0.05)
                 got = self.client.batch_get_item(RequestItems=ask)
                 for item in got["Responses"].get(self.table, []):
                     found[item["pk"]["S"], int(item["sk"]["N"])] = item
