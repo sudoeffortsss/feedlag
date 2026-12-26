@@ -2,9 +2,10 @@
 """Put a new version out, watch it, and take it back if anything looks wrong.
 
 One worker gets the new version first. For ten minutes we watch the alarms, and we check that this
-worker gets work done. Only then do the others follow, one at a time, and we watch five minutes
-more. If there is trouble at any point, every worker goes back to the old version. Nobody has to be
-awake for that.
+worker gets work done. Only then do the others follow, one at a time. The poller comes last, because
+the workers must understand whatever a new one puts on the queue. Then we watch five minutes more.
+If there is trouble at any point, everything goes back to the old version. Nobody has to be awake
+for that.
 
 This file needs nothing but Python 3.9. It is installed on the machine and is not part of the image
 it replaces: a broken release must not take the way back down with it.
@@ -31,7 +32,7 @@ WATCH = 600.0  # how long the first worker is on trial
 AFTER = 300.0  # and how long all of them: some faults only show once the last old worker is gone
 EVERY = 15.0  # seconds between two looks
 START_UP = 300.0  # a worker that is not ready by then will not get there
-AT_LEAST = 10  # updates the first worker must finish while it is watched
+AT_LEAST = 10  # updates a worker must finish while it is watched, or pages a poller must read
 ASKS = 3  # one lost question means nothing, three in a row do
 
 T = TypeVar("T")
@@ -43,7 +44,8 @@ CLEANED_UP = "cleaned up"  # an earlier roll had died halfway
 
 
 @dataclass(frozen=True)
-class Worker:
+class Pod:
+    program: str  # worker or poller
     name: str
     image: str
     ready: bool
@@ -56,14 +58,20 @@ class Look:
 
     image: str  # the version the workers are supposed to run
     came_from: str  # the version before, while a roll is under way, else ""
-    wanted: int
-    workers: tuple[Worker, ...]
+    wanted: int  # how many workers there should be
+    pods: tuple[Pod, ...]
 
-    def up(self, image: str) -> set[str]:
-        return {w.name for w in self.workers if w.image == image and w.ready}
+    def up(self, program: str, image: str) -> set[str]:
+        return {
+            p.name for p in self.pods if (p.program, p.image, p.ready) == (program, image, True)
+        }
+
+    def workers_on(self, image: str) -> bool:
+        workers = [p for p in self.pods if p.program == "worker"]
+        return len(self.up("worker", image)) == len(workers) == self.wanted
 
     def all_on(self, image: str) -> bool:
-        return len(self.up(image)) == len(self.workers) == self.wanted
+        return self.workers_on(image) and len(self.up("poller", image)) == 1
 
 
 class Fleet(Protocol):
@@ -73,19 +81,29 @@ class Fleet(Protocol):
         ...
 
     def go_on(self) -> None:
-        """Let the others follow."""
+        """Let the other workers follow."""
         ...
 
-    def put_back(self, old: str) -> None: ...
+    def bring_along(self, image: str) -> None:
+        """Move the poller and the daily check. There is one of each, so none can go first."""
+        ...
+
+    def put_back(self, old: str) -> None:
+        """All the workers, however many have moved."""
+        ...
+
     def finish(self) -> None:
         """Forget the note about where we came from."""
         ...
 
 
-class Alarms(Protocol):
-    def ringing(self) -> list[str]: ...
-    def settled(self, worker: str) -> float:
-        """How many updates this worker has brought to an end since it started."""
+class Numbers(Protocol):
+    def ringing(self) -> list[str]:
+        """The alarms that are on."""
+        ...
+
+    def done_by(self, pod: str) -> float:
+        """Updates a worker has brought to an end since it started, or pages a poller has read."""
         ...
 
 
@@ -103,7 +121,7 @@ class NeedsAPerson(Exception):
 
 
 def roll(
-    fleet: Fleet, alarms: Alarms, clock: Clock, new: str, say: Callable[[str], None] = print
+    fleet: Fleet, numbers: Numbers, clock: Clock, new: str, say: Callable[[str], None] = print
 ) -> tuple[str, str]:
     """Returns how it ended, and why."""
 
@@ -117,20 +135,23 @@ def roll(
         return ask()
 
     def look() -> Look:
-        return patiently("looking at the workers", fleet.look)
+        return patiently("looking at the cluster", fleet.look)
 
     def ringing() -> list[str]:
         try:
-            return patiently("asking for alarms", alarms.ringing)
+            return patiently("asking for alarms", numbers.ringing)
         except OSError:
             return ["nobody answers when we ask for alarms"]  # not knowing is not all quiet
+
+    def done_by(pod: str) -> float:
+        return patiently("counting its work", lambda: numbers.done_by(pod))
 
     def check() -> Look:
         if heard := ringing():
             raise Trouble("alarm: " + ", ".join(heard))
         seen = look()
         # The others can cover for a worker that keeps falling over, and then no alarm rings.
-        if fell := [w.name for w in seen.workers if w.image == new and w.restarts]:
+        if fell := [p.name for p in seen.pods if p.image == new and p.restarts]:
             raise Trouble(f"{', '.join(fell)} had to be started again")
         return seen
 
@@ -144,24 +165,30 @@ def roll(
             clock.sleep(2)
         return seen
 
-    def watch(seconds: float, fine: Callable[[Look], bool], if_not: str) -> None:
-        until = clock.now() + seconds
+    def watch(who: str, seconds: float, fine: Callable[[Look], bool], if_not: str) -> None:
+        say(f"watching for {seconds:.0f} seconds, {who} above all")
+        before, until = done_by(who), clock.now() + seconds
         while clock.now() < until:
             clock.sleep(EVERY)
             if not fine(check()):
                 raise Trouble(if_not)
+        # One that does nothing raises no alarm as long as others do its share.
+        if (did := done_by(who) - before) < AT_LEAST:
+            raise Trouble(f"{who} got {did:.0f} things done, expected at least {AT_LEAST}")
+        say(f"{who} got {did:.0f} things done")
 
     def back(old: str) -> None:
         for attempt in range(10):
             try:
                 fleet.put_back(old)
+                fleet.bring_along(old)
                 wait("back on the old version", lambda x: x.all_on(old), START_UP, look)
                 fleet.finish()
                 return
             except Exception as error:
                 say(f"going back, attempt {attempt + 1}: {error}")
                 clock.sleep(EVERY)
-        raise NeedsAPerson(f"the workers do not come up on {old} either")
+        raise NeedsAPerson(f"not everything comes up on {old} either")
 
     now = look()
     if now.came_from:
@@ -181,26 +208,29 @@ def roll(
         except OSError as error:
             if not look().came_from:  # someone else was faster, or it never got there
                 return NOT_STARTED, str(error)
-        seen = wait("one new worker", lambda x: any(w.image == new for w in x.workers), START_UP)
-        [first] = [w.name for w in seen.workers if w.image == new]
-        wait(f"ready: {first}", lambda x: first in x.up(new), START_UP)
+        seen = wait("one new worker", lambda x: any(p.image == new for p in x.pods), START_UP)
+        [first] = [p.name for p in seen.pods if p.image == new]
+        wait(f"ready: {first}", lambda x: first in x.up("worker", new), START_UP)
+        watch(first, WATCH, lambda x: first in x.up("worker", new), f"{first} did not stay up")
 
-        say(f"watching {first} for {WATCH:.0f} seconds")
-        before = patiently("counting its work", lambda: alarms.settled(first))
-        watch(WATCH, lambda x: first in x.up(new), f"{first} did not stay up")
-        # A worker that does nothing raises no alarm, because the others do its share.
-        did = patiently("counting its work", lambda: alarms.settled(first)) - before
-        if did < AT_LEAST:
-            raise Trouble(f"{first} finished {did:.0f} updates, expected at least {AT_LEAST}")
+        say("the other workers follow")
+        patiently("letting them follow", fleet.go_on)
+        wait("all workers new", lambda x: x.workers_on(new), START_UP * now.wanted)
 
-        say(f"{first} finished {did:.0f} updates, the others follow")
-        patiently("letting the others follow", fleet.go_on)
-        wait("everyone on the new version", lambda x: x.all_on(new), START_UP * now.wanted)
-        say(f"watching all of them for {AFTER:.0f} seconds")
+        say("the poller follows")
+        patiently("moving the poller", lambda: fleet.bring_along(new))
+        seen = wait("the poller new", lambda x: bool(x.up("poller", new)), START_UP)
+        [poller] = seen.up("poller", new)
         # Machines come and go, so one worker may be missing. Two at once is no accident.
-        watch(AFTER, lambda x: len(x.up(new)) >= now.wanted - 1, "two or more workers are not up")
+        enough = now.wanted - 1
+        watch(
+            poller,
+            AFTER,
+            lambda x: len(x.up("worker", new)) >= enough,
+            "two or more workers are not up",
+        )
         patiently("taking the note off", fleet.finish)
-        return DONE, f"{now.wanted} workers on {new}"
+        return DONE, f"{now.wanted} workers and the poller on {new}"
     except BaseException as why:  # Ctrl-C and a stop signal count too: never leave it half done
         say(f"going back to {old}: {why or type(why).__name__}")
         back(old)
@@ -216,8 +246,17 @@ USUAL = {"minReadySeconds": 60, "progressDeadlineSeconds": 600}  # as in k8s/wor
 A_DAY = {"minReadySeconds": 86_400, "progressDeadlineSeconds": 90_000}
 
 
+def with_image(program: str, image: str) -> dict[str, Any]:
+    return {"template": {"spec": {"containers": [{"name": program, "image": image}]}}}
+
+
+def image_in(spec: dict[str, Any], program: str) -> str:
+    [image] = [c["image"] for c in spec["containers"] if c["name"] == program]
+    return str(image)
+
+
 class Kubernetes:
-    """A Deployment, through kubectl. It is told to replace one worker at a time.
+    """The files in k8s/, through kubectl. They say that workers are replaced one at a time.
 
     We change the image, our note, and how long a new worker must have been fine before Kubernetes
     goes on to the next one. For the first worker that is a day. So Kubernetes itself stops there,
@@ -226,28 +265,19 @@ class Kubernetes:
 
     NOTE = "feedlag/rolling-from"
 
-    def __init__(
-        self,
-        kubectl: Callable[[list[str]], str],
-        *,
-        namespace: str = "feedlag",
-        deployment: str = "worker",
-        container: str = "worker",
-    ) -> None:
-        self._kubectl, self._container = kubectl, container
-        self._scope, self._name = ["--namespace", namespace], deployment
+    def __init__(self, kubectl: Callable[[list[str]], str]) -> None:
+        self._kubectl = kubectl
 
     def look(self) -> Look:
-        about = self._get("deployment", self._name)
-        labels = about["spec"]["selector"]["matchLabels"]
-        pods = self._get("pods", "--selector", ",".join(f"{k}={v}" for k, v in labels.items()))
+        about = self._get("deployment", "worker")
+        pods = self._get("pods", "--selector", "program in (worker, poller)")["items"]
         return Look(
-            image=self._ours(about["spec"]["template"]["spec"])["image"],
+            image=image_in(about["spec"]["template"]["spec"], "worker"),
             came_from=about["metadata"].get("annotations", {}).get(self.NOTE, ""),
             wanted=about["spec"]["replicas"],
-            workers=tuple(
-                self._worker(p)
-                for p in pods["items"]
+            pods=tuple(
+                self._pod(p)
+                for p in pods
                 # A pod whose machine is gone, or that was pushed off it, can stay on the list
                 # for days. Its replacement is on the list as well.
                 if not p["metadata"].get("deletionTimestamp")
@@ -262,9 +292,9 @@ class Kubernetes:
         Kubernetes would replace worker after worker with nobody watching, or the next roll would
         not know that this one was never finished.
         """
-        about = self._get("deployment", self._name)
+        about = self._get("deployment", "worker")
         names = [c["name"] for c in about["spec"]["template"]["spec"]["containers"]]
-        image = f"/spec/template/spec/containers/{names.index(self._container)}/image"
+        image = f"/spec/template/spec/containers/{names.index('worker')}/image"
         note = "/metadata/annotations/" + self.NOTE.replace("/", "~1")
         steps = [
             {"op": "test", "path": image, "value": old},
@@ -272,43 +302,44 @@ class Kubernetes:
             *({"op": "add", "path": f"/spec/{k}", "value": v} for k, v in A_DAY.items()),
             {"op": "replace", "path": image, "value": new},
         ]
-        self._patch("json", steps)
+        self._patch("deployment", "worker", steps, "json")
 
     def go_on(self) -> None:
-        self._patch("strategic", {"spec": USUAL})
+        self._patch("deployment", "worker", {"spec": USUAL})
+
+    def bring_along(self, image: str) -> None:
+        self._patch("deployment", "poller", {"spec": with_image("poller", image)})
+        check = {"jobTemplate": {"spec": with_image("check", image)}}
+        self._patch("cronjob", "check", {"spec": check})
 
     def put_back(self, old: str) -> None:
-        pods = {"spec": {"containers": [{"name": self._container, "image": old}]}}
-        self._patch("strategic", {"spec": {**USUAL, "template": pods}})
+        self._patch("deployment", "worker", {"spec": {**USUAL, **with_image("worker", old)}})
 
     def finish(self) -> None:
-        self._patch("strategic", {"metadata": {"annotations": {self.NOTE: None}}})
+        self._patch("deployment", "worker", {"metadata": {"annotations": {self.NOTE: None}}})
 
     def _get(self, *what: str) -> dict[str, Any]:
         got: dict[str, Any] = json.loads(
-            self._kubectl(["get", *what, *self._scope, "--output", "json"])
+            self._kubectl(["get", *what, "--namespace", "feedlag", "--output", "json"])
         )
         return got
 
-    def _patch(self, kind: str, body: object) -> None:
+    def _patch(self, kind: str, name: str, body: object, how: str = "strategic") -> None:
         self._kubectl(
             [
-                *["patch", "deployment", self._name, *self._scope],
-                *["--type", kind, "--patch", json.dumps(body)],
+                *["patch", kind, name, "--namespace", "feedlag"],
+                *["--type", how, "--patch", json.dumps(body)],
             ]
         )
 
-    def _ours(self, spec: dict[str, Any]) -> dict[str, Any]:
-        [ours] = [c for c in spec["containers"] if c["name"] == self._container]
-        return dict(ours)
-
-    def _worker(self, pod: dict[str, Any]) -> Worker:
-        status = pod["status"]
+    def _pod(self, pod: dict[str, Any]) -> Pod:
+        program, status = pod["metadata"]["labels"]["program"], pod["status"]
         # Each container says "ready" too, but nobody corrects that on a machine that is gone.
         ready = {"type": "Ready", "status": "True"}.items()
-        return Worker(
+        return Pod(
+            program=program,
             name=pod["metadata"]["name"],
-            image=self._ours(pod["spec"])["image"],
+            image=image_in(pod["spec"], program),
             ready=any(ready <= c.items() for c in status.get("conditions", [])),
             restarts=sum(s["restartCount"] for s in status.get("containerStatuses", [])),
         )
@@ -322,8 +353,10 @@ class Prometheus:
         found = self._ask("alerts", {})["alerts"]
         return sorted({a["labels"]["alertname"] for a in found if a["state"] == "firing"})
 
-    def settled(self, worker: str) -> float:
-        query = f'sum(feedlag_updates_settled_total{{pod="{worker}"}})'
+    def done_by(self, pod: str) -> float:
+        # A worker only moves the first of these two, and a poller only the second.
+        counts = "feedlag_updates_settled_total|feedlag_pages_total"
+        query = f'sum({{__name__=~"{counts}", pod="{pod}"}})'
         result = self._ask("query", {"query": query})["result"]
         return float(result[0]["value"][1]) if result else 0.0
 
