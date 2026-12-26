@@ -1,19 +1,22 @@
-"""All of npm in the table: how much memory, how long a start takes, and what one job costs.
+"""All of npm in the table, once in C++ and once in plain Python: memory, a start, and one job.
 
-python -m scheduler.weigh 4773892
-SCHEDULER="python -m scheduler.plain" python -m scheduler.weigh 4773892 --no-rewrite
+    python -m scheduler.weigh 4773892 /some/folder/with/two/gigabytes
 
-For a moment while the journal is written anew there are two of them on the disk.
+Both are filled once. Then they take turns, because this computer has other things to do as well:
+C++, Python, C++, Python, and so on. What counts is the middle value and how far the others are from
+it. Where the two ranges touch, the answer is that we cannot tell.
 """
 
 from __future__ import annotations
 
 import argparse
-import json
+import os
 import random
+import shutil
 import statistics
 import string
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -28,10 +31,12 @@ from feedlag.adapters import scheduler_pb2 as api
 from feedlag.adapters.scheduler import SchedulerQueue
 from feedlag.ports import Update
 
-from .processes import COMMAND, Scheduler
+from .processes import PROGRAM, Scheduler
 
 SERVICE = "/feedlag.scheduler.v1.Scheduler/"
 HOUR = 3_600_000
+PASSING = 100_000  # jobs that go all the way through, in each round
+LEAST_FREE = 12e9  # bytes of disk. Below that we stop
 
 
 def names(many: int) -> Iterator[str]:
@@ -45,7 +50,7 @@ def names(many: int) -> Iterator[str]:
 
 
 def memory(pid: int) -> float:
-    """In MB, counting what the system has squeezed or moved out as well."""
+    """In MB, counting what the system has squeezed or moved out to the disk as well."""
     said = subprocess.run(["footprint", "-p", str(pid)], capture_output=True, text=True).stdout
     for line in said.splitlines():
         if "Footprint:" in line:
@@ -67,6 +72,8 @@ def hand_in(address: str, packages: Iterable[str], hours: int) -> None:
         SERVICE + "Submit", api.SubmitRequest.SerializeToString, api.SubmitReply.FromString
     )
     for some in batched(packages, 10_000, strict=False):  # one call can carry four megabytes
+        if shutil.disk_usage("/").free < LEAST_FREE:
+            raise SystemExit("the disk is getting full, stopping here")
         request = api.SubmitRequest(wait_ms=hours * HOUR)
         for package in some:
             request.updates.add(package=package, rev=7, seq=119_000_000, seen_at=1.8e9)
@@ -94,72 +101,91 @@ def run_through(address: str, many: int) -> None:
     channel.close()
 
 
-def longest_silence(queue: SchedulerQueue, over: threading.Event, found: list[float]) -> None:
-    """Hands in something that is there already, over and over. How long does each answer take?"""
+def one_round(scheduler: Scheduler) -> dict[str, float]:
+    """Start it, run some jobs through, kill it, and leave the journal as it was."""
+    size, started = scheduler.journal.stat().st_size, time.monotonic()
+    scheduler.start()
+    found = {"seconds for a start": time.monotonic() - started}
+    pid = scheduler.process.pid
+    found["MB of memory"] = memory(pid)
+    used, started = cpu_seconds(pid), time.monotonic()
+    hand_in(scheduler.address, (f"passing-{n}" for n in range(PASSING)), 0)
+    run_through(scheduler.address, PASSING)
+    found["jobs a second, one worker"] = PASSING / (time.monotonic() - started)
+    found["microseconds of processor a job"] = (cpu_seconds(pid) - used) / PASSING * 1e6
+    scheduler.kill()
+    os.truncate(scheduler.journal, size)
+    return found
+
+
+def pause_while_rewriting(scheduler: Scheduler, many: int) -> list[float]:
+    """The longest wait for an answer, before and while the whole journal is written anew."""
     known = Update(next(names(1)), 7, 119_000_000, False, 1.8e9)
-    while not over.is_set():
-        started = time.monotonic()
-        queue.put([known], 25 * 3_600)
-        found.append(time.monotonic() - started)
+    queue, over, waits = SchedulerQueue(scheduler.address), threading.Event(), list[float]()
+
+    def ask_all_the_time() -> None:
+        while not over.is_set():
+            started = time.monotonic()
+            queue.put([known], 25 * 3_600)  # it is there already, so this changes nothing
+            waits.append(time.monotonic() - started)
+
+    asking = threading.Thread(target=ask_all_the_time)
+    asking.start()
+    # An earlier time for each of them. That is one more change for each, and with one more after
+    # that the journal is more than twice as long as it has to be.
+    hand_in(scheduler.address, names(many), 12)
+    before, size = max(waits), scheduler.journal.stat().st_size
+    hand_in(scheduler.address, [known.package], 6)
+    time.sleep(1)
+    over.set()
+    asking.join()
+    assert scheduler.journal.stat().st_size < size, "it was not written anew"
+    return [before, max(waits)]
 
 
 def main() -> None:
     flags = argparse.ArgumentParser()
     flags.add_argument("many", type=int)
-    flags.add_argument("folder", nargs="?", help="where the journal goes")
-    flags.add_argument("--no-rewrite", action="store_true")
+    flags.add_argument("folder", type=Path, help="where the journals go")
+    flags.add_argument("--rounds", type=int, default=5)
     given = flags.parse_args()
-    many, home = given.many, Path(tempfile.mkdtemp(prefix="weigh-", dir=given.folder))
-    found: dict[str, float | int | str] = {"scheduler": " ".join(COMMAND)[-40:], "jobs": many}
-    scheduler = Scheduler(home, slack=0)
+    home = Path(tempfile.mkdtemp(prefix="weigh-", dir=given.folder))
+    both = {"C++": PROGRAM, "Python": [sys.executable, "-m", "scheduler.plain"]}
+    schedulers, rounds = dict[str, Scheduler](), dict[str, list[dict[str, float]]]()
     try:
-        found["MB with an empty table"] = memory(scheduler.process.pid)
-        started = time.monotonic()
-        hand_in(scheduler.address, names(many), 24)
-        found["seconds to hand all of them in"] = time.monotonic() - started
-        found["MB with all of them"] = memory(scheduler.process.pid)
-        found["MB of journal"] = scheduler.journal.stat().st_size / 1e6
-
-        starts = []
-        for _ in range(5):
-            scheduler.kill()
+        for name, program in both.items():
+            (home / name).mkdir()
+            schedulers[name] = one = Scheduler(home / name, program)
             started = time.monotonic()
-            scheduler.start()
-            starts.append(time.monotonic() - started)
-        assert f" {many} jobs" in scheduler.said, scheduler.said
-        found["seconds for a start, median of 5"] = statistics.median(starts)
-        found["seconds for a start, longest"] = max(starts)
-        found["MB after a start"] = memory(scheduler.process.pid)
-
-        passing, before = min(many, 100_000), cpu_seconds(scheduler.process.pid)
-        started = time.monotonic()
-        hand_in(scheduler.address, (f"passing-{n}" for n in range(passing)), 0)
-        run_through(scheduler.address, passing)
-        found["jobs a second, one worker"] = passing / (time.monotonic() - started)
-        used = cpu_seconds(scheduler.process.pid) - before
-        found["microseconds of processor per job"] = used / passing * 1e6
-
-        if given.no_rewrite:
-            return
-        # All of them again with an earlier time. That is one more change for each, and then the
-        # journal is more than twice as long as it has to be and is written anew.
-        queue, over = SchedulerQueue(scheduler.address, patience=300), threading.Event()
-        waits: list[float] = []
-        watcher = threading.Thread(target=longest_silence, args=(queue, over, waits))
-        watcher.start()
-        hand_in(scheduler.address, names(many), 12)
-        hand_in(scheduler.address, [next(names(1))], 6)
-        time.sleep(1)
-        over.set()
-        watcher.join()
-        found["longest wait for an answer meanwhile"] = max(waits)
-        found["MB of journal afterwards"] = scheduler.journal.stat().st_size / 1e6
+            hand_in(one.address, names(given.many), 24)
+            took, size = time.monotonic() - started, one.journal.stat().st_size / 1e6
+            print(
+                f"{name}: {given.many} jobs handed in after {took:.0f} s, {size:.0f} MB of journal"
+            )
+            one.kill()
+            rounds[name] = []
+        for n in range(given.rounds):
+            for name, one in schedulers.items():
+                rounds[name].append(one_round(one))
+                print(
+                    n + 1, name, {k: round(v, 2) for k, v in rounds[name][-1].items()}, flush=True
+                )
+        schedulers["Python"].journal.unlink()
+        schedulers["C++"].flags = ["--slack=0"]  # writes it anew as soon as half of it is history
+        schedulers["C++"].start()
+        before, longest = pause_while_rewriting(schedulers["C++"], given.many)
     finally:
-        scheduler.stop()
-        scheduler.journal.unlink()
-        for what, value in found.items():
-            print(f"{what:40} {value:,.2f}" if isinstance(value, float) else f"{what:40} {value}")
-        print(json.dumps(found))
+        for one in schedulers.values():
+            one.stop()
+            one.journal.unlink(missing_ok=True)
+    print(f"\n{'middle value (lowest to highest)':34} {'C++':>28} {'Python':>28}")
+    for what in rounds["C++"][0]:
+        a, b = (sorted(one[what] for one in rounds[name]) for name in both)
+        cells = [f"{statistics.median(v):,.2f} ({v[0]:,.2f} to {v[-1]:,.2f})" for v in (a, b)]
+        apart = a[-1] < b[0] or b[-1] < a[0]
+        print(f"{what:34} {cells[0]:>28} {cells[1]:>28}{'' if apart else '  cannot tell'}")
+    print(f"C++, longest wait for an answer: {before:.2f} s while all of them were changed,")
+    print(f"  {longest:.2f} s when the journal was written anew after that")
 
 
 if __name__ == "__main__":

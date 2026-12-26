@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
-COMMAND = shlex.split(os.environ.get("SCHEDULER", str(ROOT / "scheduler/build/plain/scheduler")))
+PROGRAM = shlex.split(os.environ.get("SCHEDULER", str(ROOT / "scheduler/build/plain/scheduler")))
 
 
 class Process:
@@ -45,8 +45,8 @@ class Process:
 class Scheduler(Process):
     """Comes back on the same port and the same journal every time."""
 
-    def __init__(self, home: Path, **flags: object) -> None:
-        self.journal, self.port = home / "journal", 0
+    def __init__(self, home: Path, program: list[str] = PROGRAM, **flags: object) -> None:
+        self.journal, self.port, self.program = home / "journal", 0, program
         self.flags = [f"--{name}={value}" for name, value in flags.items()]
         super().__init__([])
 
@@ -55,7 +55,7 @@ class Scheduler(Process):
         return f"127.0.0.1:{self.port}"
 
     def start(self) -> None:
-        self.command = [*COMMAND, f"--listen={self.address}", f"--journal={self.journal}"]
+        self.command = [*self.program, f"--listen={self.address}", f"--journal={self.journal}"]
         self.command += self.flags
         super().start()
         assert self.process.stdout is not None

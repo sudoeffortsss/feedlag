@@ -15,7 +15,7 @@ import pytest
 
 from feedlag.adapters.scheduler import PoliteNpm, SchedulerQueue
 from feedlag.ports import Job, NotQueued, Queue, Reply, Update
-from scheduler.processes import COMMAND, Process, Scheduler, worker
+from scheduler.processes import PROGRAM, Process, Scheduler, worker
 
 # What the other two queues have to do as well. Imported, so that all three run the same tests.
 from tests.integration.test_contracts import (
@@ -188,7 +188,7 @@ def test_the_scheduler_itself_is_frozen_and_nobody_loses_a_job_for_it(
 
 def test_the_computers_clock_was_set_back(tmp_path: Path) -> None:
     """The journal ends an hour from now, with a job that is due one second after that."""
-    if "plain" in " ".join(COMMAND[1:]):
+    if "scheduler.plain" in PROGRAM:
         pytest.skip("the Python version has a journal of its own")
     last = int(time.time() * 1000) + 3_600_000
     put, slot, ticket, rev, seq = 1, 0, 0, 5, 1_005
