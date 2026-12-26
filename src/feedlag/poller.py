@@ -63,7 +63,8 @@ class Poller:
             self._check_feed_is_ahead(self.position.seq)
         self._take_in(page.updates)
         # Every line on this page is past our place, so each is counted once: when we move past it.
-        # Counting only what is new would leave out a page that we died on half way.
+        # Counting only what is new would leave out a page that we died on half way. A line that has
+        # left such a page by the time we come back is in the ledger, but it is not counted here.
         heard = len(page.updates)
         # A quiet feed still leaves a trail, so that a check can tell how far back it may look.
         quiet_for = self.clock.now() - max((t for t, _ in self.position.trail), default=0.0)

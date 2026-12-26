@@ -41,7 +41,7 @@ th, td { padding: 6px 14px 6px 0; border-bottom: 1px solid var(--line); vertical
 tr:last-child td { border-bottom: 0 }
 #changes th:nth-child(2), #aside th:nth-child(2) { width: 36% }
 .number { text-align: right }
-button.name { background: none; border: 0; padding: 0; font: inherit; color: var(--blue); cursor: pointer; text-align: left; overflow-wrap: anywhere }
+button.name { background: none; border: 0; padding: 0; font: inherit; color: var(--blue); cursor: pointer; text-align: left; min-width: 11ch; overflow-wrap: anywhere }
 button.name:hover { text-decoration: underline }
 form { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap }
 input { flex: 1 1 220px; background: var(--page); color: var(--ink); border: 1px solid #444; border-radius: 6px; padding: 8px 10px; font: inherit }
@@ -49,6 +49,7 @@ form button { background: var(--blue); color: #fff; border: 0; border-radius: 6p
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
 .step { display: grid; grid-template-columns: 92px 1fr; gap: 12px; padding: 3px 0 3px 12px; border-left: 2px solid var(--line) }
 .update { margin-top: 14px }
+@media (max-width: 480px) { time { white-space: normal } }
 </style>
 <main>
   <header>
@@ -118,7 +119,7 @@ const lasted = s => {
 }
 // The page is in English, so the dates are too. The hours are those of whoever is looking.
 const clock = t => new Date(t * 1000).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-const day = t => new Date(t * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+const day = t => new Date(t * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).replace(' ', '\u00a0')
 const full = t => el('time', `${day(t)}, ${clock(t)}`, { title: new Date(t * 1000).toISOString() })
 const when = t => day(t) === day(Date.now() / 1000) ? Object.assign(full(t), { textContent: clock(t) }) : full(t)
 
