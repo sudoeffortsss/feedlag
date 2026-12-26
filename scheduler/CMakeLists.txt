@@ -51,6 +51,9 @@ target_link_libraries(api PUBLIC gRPC::grpc++)
 
 add_library(server src/server.cc)
 target_link_libraries(server PUBLIC core api PRIVATE strict)
+if(CHECKER STREQUAL "thread")
+  target_sources(server INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/tests/thread_checker.cc)
+endif()
 
 add_executable(scheduler src/main.cc)
 target_link_libraries(scheduler PRIVATE server absl::flags absl::flags_parse absl::flags_usage strict)

@@ -7,14 +7,16 @@
 
 namespace feedlag {
 
-// One worker's open call. gRPC reports what happened to it through the On... functions, and wants
-// one read and one write under way at a time.
+// One worker's open call. gRPC reports what happened to it through the On... functions, on whatever
+// thread it likes, and wants one read and one write under way at a time. The lock is for everything
+// in here except the number, which belongs to the loop.
 class Connection final : public grpc::ServerBidiReactor<api::FromWorker, api::ToWorker> {
  public:
   Connection(Service& service, Loop& loop, grpc::CallbackServerContext* context)
       : service_(service), loop_(loop), context_(context) {}
 
   void open(std::shared_ptr<Connection> self) {
+    std::lock_guard lock(mutex_);
     self_ = std::move(self);
     StartRead(&incoming_);
   }
@@ -33,6 +35,7 @@ class Connection final : public grpc::ServerBidiReactor<api::FromWorker, api::To
   }
 
   void OnReadDone(bool ok) override {
+    std::lock_guard lock(mutex_);
     if (ok) {
       loop_.post([this, self = self_, said = std::exchange(incoming_, {})](Table& table, Ms now) {
         return service_.hear(self, said, table, now);
@@ -45,7 +48,6 @@ class Connection final : public grpc::ServerBidiReactor<api::FromWorker, api::To
       service_.hang_up(*self, table);
       return Loop::Answer{};
     });
-    std::lock_guard lock(mutex_);
     over_ = true;
     Finish(grpc::Status::OK);
   }
@@ -56,7 +58,12 @@ class Connection final : public grpc::ServerBidiReactor<api::FromWorker, api::To
     if (ok && !over_ && !outbox_.empty()) StartWrite(&outbox_.front());
   }
 
-  void OnDone() override { const auto last = std::move(self_); }  // the loop may still hold one
+  // gRPC is finished with it. The loop may still have it, so this may or may not be the end of it.
+  void OnDone() override {
+    std::shared_ptr<Connection> self;
+    std::lock_guard lock(mutex_);
+    self = std::move(self_);
+  }
 
   WorkerId id = 0;  // for the loop's thread only. 0 until it has said hello
 
@@ -64,10 +71,10 @@ class Connection final : public grpc::ServerBidiReactor<api::FromWorker, api::To
   Service& service_;
   Loop& loop_;
   grpc::CallbackServerContext* const context_;
-  std::shared_ptr<Connection> self_;  // keeps this alive for as long as gRPC needs it
-  api::FromWorker incoming_;
 
-  std::mutex mutex_;                  // for the two below
+  std::mutex mutex_;                  // for all of the below
+  std::shared_ptr<Connection> self_;  // keeps this alive for as long as gRPC needs it
+  api::FromWorker incoming_;          // gRPC fills it between StartRead and OnReadDone
   std::deque<api::ToWorker> outbox_;  // the first one is being sent
   bool over_ = false;
 };
