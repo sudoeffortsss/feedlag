@@ -34,8 +34,9 @@ lint:
 types:
 	$(PY) -m mypy
 
+# It says what it skipped, and why.
 test:
-	$(PY) -m pytest
+	$(PY) -m pytest -rs
 
 # Four builds of the C++ scheduler: plain, and one for each kind of mistake the compiler can watch
 # for while the tests run.

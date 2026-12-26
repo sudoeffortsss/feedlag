@@ -19,15 +19,6 @@ jobs:
   python:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    services:
-      mongo:
-        image: mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
-        ports: ["27017:27017"]
-        options: >-
-          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping: 1})'"
-          --health-interval 5s --health-retries 12
-    env:
-      MONGO_URI: mongodb://127.0.0.1:27017/?directConnection=true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,23 +26,30 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      # Without these two, the tests of the Kubernetes files and of the alarms would be skipped.
-      - name: Get kubeconform and promtool
+      - name: Get mongod, kubeconform and promtool
         run: |
           cd "$RUNNER_TEMP"
+          curl -fsSL -o mongodb.tar.gz https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-ubuntu2404-8.0.40.tgz
           curl -fsSL -o kubeconform.tar.gz https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
           curl -fsSL -o prometheus.tar.gz https://github.com/prometheus/prometheus/releases/download/v3.17.0/prometheus-3.17.0.linux-amd64.tar.gz
           sha256sum --check <<'END'
+          edaa3ca6b02ee9f48b980fbd435b463701dc24a881bd071739241d4aadafa9fa  mongodb.tar.gz
           9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  kubeconform.tar.gz
           9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427  prometheus.tar.gz
           END
+          tar -xzf mongodb.tar.gz --strip-components=2 mongodb-linux-x86_64-ubuntu2404-8.0.40/bin/mongod
           tar -xzf kubeconform.tar.gz kubeconform
           tar -xzf prometheus.tar.gz --strip-components=1 prometheus-3.17.0.linux-amd64/promtool
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - run: make env
       - run: make lint
       - run: make types
-      - run: make test
+      # Without the three programs above, some tests are skipped, and that looks like success.
+      - name: make test, with nothing skipped
+        shell: bash # this one also stops when make fails and tee does not
+        run: |
+          make test | tee tests.txt
+          ! grep " skipped" tests.txt
       - run: make replay
 
   scheduler:
