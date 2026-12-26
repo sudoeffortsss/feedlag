@@ -38,7 +38,7 @@ class SchedulerQueue:
     def __init__(
         self, address: str, *, name: str = "worker", listen: float = 10.0, patience: float = 30.0
     ) -> None:
-        self.name, self.listen, self.patience = name, listen, patience
+        self.address, self.name, self.listen, self.patience = address, name, listen, patience
         backoff = [(f"grpc.{which}_reconnect_backoff_ms", 1_000) for which in ("min", "max")]
         self._channel = grpc.insecure_channel(address, backoff)
         service = "/feedlag.scheduler.v1.Scheduler/"
@@ -64,6 +64,7 @@ class SchedulerQueue:
         self._asked = 0  # jobs we asked for that have not come yet
         self._break_until = 0.0
         self._keeper: threading.Thread | None = None
+        self._cut_off = False
         self._closing = False
 
     # The queue, as the pipeline knows it
@@ -135,7 +136,7 @@ class SchedulerQueue:
     def slow_down(self, seconds: float) -> None:
         """npm wants a break. Nobody gets a job until it is over, and everybody hears about it."""
         with self._news:
-            self._start_break(seconds)
+            self._break_until = max(self._break_until, time.monotonic() + seconds)
             if self._line:
                 self._line.put(api.FromWorker(slow_down=api.SlowDown(wait_ms=_ms(seconds))))
 
@@ -168,9 +169,6 @@ class SchedulerQueue:
             self._line.put(api.FromWorker(want=api.Want(more=more)))
             self._asked += more
 
-    def _start_break(self, seconds: float) -> None:
-        self._break_until = max(self._break_until, time.monotonic() + seconds)
-
     def _stay_connected(self) -> None:
         while not self._closing:
             line: SimpleQueue[api.FromWorker | None] = SimpleQueue()
@@ -179,7 +177,7 @@ class SchedulerQueue:
                 line.put(api.FromWorker(hello=api.Hello(name=self.name, holding=self._mine)))
             why = "it hung up"
             try:
-                self._call = self._work(self._speak(line), wait_for_ready=True)
+                self._call = self._work(self._speak(line))
                 for message in self._call:
                     self._listen_to(message, line)
             except grpc.RpcError as error:
@@ -189,9 +187,10 @@ class SchedulerQueue:
             with self._news:
                 self._line = None
             line.put(None)
-            if not self._closing:
-                log.warning("lost the scheduler (%s), connecting again", why)
-                time.sleep(AGAIN_AFTER)
+            if not self._cut_off and not self._closing:
+                self._cut_off = True  # say it once, not five times a second
+                log.warning("no connection to the scheduler at %s: %s", self.address, why)
+            time.sleep(AGAIN_AFTER)
 
     def _speak(self, line: SimpleQueue[api.FromWorker | None]) -> Iterator[api.FromWorker]:
         """Everything we say on one connection. gRPC runs this on a thread of its own.
@@ -225,6 +224,9 @@ class SchedulerQueue:
                     if left := self.break_left():
                         line.put(api.FromWorker(slow_down=api.SlowDown(wait_ms=_ms(left))))
                     self._ask()
+                    if self._cut_off:
+                        self._cut_off = False
+                        log.info("connected to the scheduler again")
                 case "jobs":
                     for job in message.jobs.jobs:
                         u = job.update
@@ -234,8 +236,8 @@ class SchedulerQueue:
                     self._asked -= len(message.jobs.jobs)
                 case "answer":
                     self._let_go(message.answer.ticket, accepted=message.answer.accepted)
-                case "slow_down":
-                    self._start_break(message.slow_down.wait_ms / 1000)
+                case "slow_down":  # the scheduler knows the longest one, and cuts absurd ones short
+                    self._break_until = time.monotonic() + message.slow_down.wait_ms / 1000
             self._news.notify_all()
 
     def _let_go(self, ticket: int, *, accepted: bool) -> None:

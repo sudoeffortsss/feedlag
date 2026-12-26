@@ -211,6 +211,16 @@ def test_when_npm_tells_one_worker_to_slow_down_everybody_stops(
     late.close()
 
 
+def test_npm_cannot_stop_anybody_for_a_year(
+    run: Callable[..., Scheduler], connect: Callable[..., SchedulerQueue]
+) -> None:
+    scheduler = run()
+    first, second = connect(scheduler, "first", 0.5), connect(scheduler, "second", 0.5)
+    assert first.take(1) + second.take(1) == []
+    first.slow_down(365 * 86_400)
+    eventually(lambda: 0 < first.break_left() <= 900 and 0 < second.break_left() <= 900)
+
+
 def test_never_more_than_so_many_a_second(
     run: Callable[..., Scheduler], connect: Callable[..., SchedulerQueue]
 ) -> None:
@@ -235,9 +245,11 @@ def test_never_more_than_so_many_a_second(
         assert sum(t <= other < t + 1 for other in times) <= 23, "a few arrive late, bunched up"
 
 
-def test_a_scheduler_that_is_away_for_good(run: Callable[..., Scheduler]) -> None:
+def test_a_scheduler_that_is_away_for_good(
+    run: Callable[..., Scheduler], caplog: pytest.LogCaptureFixture
+) -> None:
     scheduler = run()
-    queue = SchedulerQueue(scheduler.address, listen=1, patience=0.5)
+    queue = SchedulerQueue(scheduler.address, listen=2, patience=0.5)
     queue.put([up("a")], 0)
     [job] = queue.take(1)
     scheduler.kill()
@@ -250,4 +262,6 @@ def test_a_scheduler_that_is_away_for_good(run: Callable[..., Scheduler]) -> Non
         queue.done(job)
     assert queue.take(1) == []
     queue.done(Job(up("a"), "12345"))  # not ours, so there is nothing to wait for
+    [said] = caplog.messages
+    assert said == f"no connection to the scheduler at {scheduler.address}: UNAVAILABLE"
     queue.close()

@@ -40,9 +40,9 @@ def main() -> None:
                 if "bob" in workers and did["who"] == "bob" and did["did"] == "took":
                     workers.pop("bob").kill()
                     say("kill -9 bob, in the middle of it")
-                    for one in queue.look().workers:
-                        has = ", ".join(held.package for held in one.holding) or "nothing"
-                        say(f"  {one.name} has {has}, last heard {one.quiet_ms / 1000:.1f} s ago")
+                    for seen in queue.look().workers:
+                        has = ", ".join(held.package for held in seen.holding) or "nothing"
+                        say(f"  {seen.name} has {has}, last heard {seen.quiet_ms / 1000:.1f} s ago")
             left = queue.counts()
             if not left.ready + left.held:
                 say("nothing left to do")
