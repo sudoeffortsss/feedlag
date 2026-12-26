@@ -46,8 +46,8 @@ class Setup:
         return SILENCE if self.scheduler else HOLD
 
     def __str__(self) -> str:
-        queue = "our scheduler" if self.scheduler else "SQS stand-in" if self.aws else "queue file"
-        return f"{self.workers}{' careless' if self.careless else ''} workers on the {queue}"
+        queue = "our scheduler" if self.scheduler else "SQS (stand-in)" if self.aws else "a file"
+        return f"{self.workers}{' careless' if self.careless else ''} workers, queue: {queue}"
 
 
 class Stage:

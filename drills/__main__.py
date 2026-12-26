@@ -27,7 +27,9 @@ def main() -> int:
         prog="python -m drills",
         description=__doc__,
         formatter_class=argparse.RawTextHelpFormatter,
-        epilog="\n".join(f"{name:14} {d.strike.__doc__}" for name, d in DRILLS.items()),
+        epilog="\n".join(
+            f"{n:16}{(d.strike.__doc__ or '').split('.')[0]}." for n, d in DRILLS.items()
+        ),
     )
     cli.add_argument("drill", choices=DRILLS)
     cli.add_argument("--times", type=int, default=1, help="break it this often in one run")

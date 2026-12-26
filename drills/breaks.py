@@ -99,7 +99,9 @@ def kill_scheduler(stage: Stage, rng: random.Random, seconds: float) -> Hit:
     assert stage.scheduler is not None
     stage.someone_busy(rng)
     at = kill(stage.scheduler)
-    return Hit(at, stage.held())
+    held = stage.held()
+    stage.services.queue.counts()  # comes back when it answers again
+    return Hit(at, held, back=time.time())
 
 
 def stop_database(stage: Stage, rng: random.Random, seconds: float) -> Hit:
@@ -152,6 +154,6 @@ DRILLS = {
     "kill-poller": Drill("killed the poller", kill_poller, back="reading again after"),
     "stop-database": Drill("killed the database for {:g} s", stop_database, 120),
     "npm-busy": Drill("npm said 429 for {:g} s", npm_busy, 300),
-    "kill-scheduler": Drill("killed the scheduler", kill_scheduler),
+    "kill-scheduler": Drill("killed the scheduler", kill_scheduler, back="answering again after"),
     "kill-everything": Drill("killed everything at once, for {:g} s", kill_everything, 10),
 }
