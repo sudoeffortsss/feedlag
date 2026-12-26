@@ -175,6 +175,7 @@ def kill_scheduler(stage: Stage) -> dict[str, float]:
     stage.scheduler.kill()
     at = time.time()
     with stage.scheduler.journal.open("r+b") as journal:  # as if the next write had been cut off
+        journal.readline()  # the title
         start = journal.read(16 + 20)
         journal.seek(0, 2)
         journal.write(start[: stage.rng.randrange(1, len(start))])

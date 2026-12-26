@@ -6,6 +6,7 @@ import json
 import struct
 import threading
 import time
+import zlib
 from collections import Counter
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -185,15 +186,6 @@ def test_the_scheduler_itself_is_frozen_and_nobody_loses_a_job_for_it(
     assert busy.counts().held == 0
 
 
-def crc32c(data: bytes) -> int:
-    crc = 0xFFFFFFFF
-    for byte in data:
-        crc ^= byte
-        for _ in range(8):
-            crc = crc >> 1 ^ (0x82F63B78 if crc & 1 else 0)
-    return crc ^ 0xFFFFFFFF
-
-
 def test_the_computers_clock_was_set_back(tmp_path: Path) -> None:
     """The journal ends an hour from now, with a job that is due one second after that."""
     if "plain" in " ".join(COMMAND[1:]):
@@ -202,7 +194,8 @@ def test_the_computers_clock_was_set_back(tmp_path: Path) -> None:
     put, slot, ticket, rev, seq = 1, 0, 0, 5, 1_005
     job = struct.pack("<BIqQqqd?I", put, slot, last + 1_000, ticket, rev, seq, 1.8e9, False, 8)
     record = struct.pack("<Iq", len(job) + 8, last) + job + b"left-pad"
-    (tmp_path / "journal").write_bytes(struct.pack("<I", crc32c(record)) + record)
+    checksum = struct.pack("<I", zlib.crc32(record))
+    (tmp_path / "journal").write_bytes(b"feedlag journal 1\n" + checksum + record)
     scheduler = Scheduler(tmp_path)
     queue = SchedulerQueue(scheduler.address, listen=5)
     try:

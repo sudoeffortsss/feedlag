@@ -3,25 +3,21 @@
 
 #include <grpcpp/grpcpp.h>
 #include <gtest/gtest.h>
-#include <unistd.h>
 
-#include <filesystem>
 #include <memory>
 #include <string>
 #include <thread>
 #include <vector>
+
+#include "folder.h"
 
 namespace feedlag {
 namespace {
 
 struct Running {
   explicit Running(const Rules& rules = {}, const std::vector<Change>& before = {})
-      : folder([] {
-          std::string name = testing::TempDir() + "server-XXXXXX";
-          return std::string(mkdtemp(name.data()));
-        }()),
-        table(rules),
-        journal(folder + "/journal", [](const Change&) {}),
+      : table(rules),
+        journal(folder.journal(), [](const Change&) {}),
         loop(table, journal, 1'000'000),
         service(loop, rules) {
     for (const Change& change : before) table.replay(change);
@@ -41,7 +37,6 @@ struct Running {
     server->Wait();  // the loop has to be there until the last call has ended
     loop.stop();
     thread.join();
-    std::filesystem::remove_all(folder);
   }
 
   grpc::Status submit(const std::vector<std::string>& packages, Ms wait = 0) const {
@@ -59,7 +54,7 @@ struct Running {
     return reply;
   }
 
-  const std::string folder;
+  const Folder folder;
   Table table;
   Journal journal;
   Loop loop;

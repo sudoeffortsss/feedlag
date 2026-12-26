@@ -17,6 +17,7 @@ if(CHECKER)
 endif()
 
 find_package(Threads REQUIRED)
+find_package(ZLIB REQUIRED)
 find_package(gRPC REQUIRED CONFIG)  # brings protobuf and absl
 
 # Our own warnings, on our own code only.
@@ -27,7 +28,7 @@ target_compile_options(strict INTERFACE -Wall -Wextra -Wpedantic -Wshadow -Wconv
 add_library(core src/change.cc src/table.cc src/journal.cc src/loop.cc)
 target_include_directories(core PUBLIC src)
 target_link_libraries(core PUBLIC absl::btree absl::flat_hash_set absl::hash Threads::Threads
-                           PRIVATE absl::crc32c strict)
+                           PRIVATE ZLIB::ZLIB strict)
 
 # The messages, generated from the .proto file.
 set(API ${CMAKE_CURRENT_BINARY_DIR}/api)

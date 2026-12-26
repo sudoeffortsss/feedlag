@@ -1,8 +1,9 @@
 // The file every change is written to before anybody hears about it.
 //
-// Each write is one record: a checksum, its length, the time, and the changes. The next record is
-// written only once this one is safely on disk. So after a crash only the very last record can be
-// half there, and what it said was never promised to anybody. It is cut off.
+// The first line says what kind of file it is. After that, each write is one record: a checksum,
+// its length, the time, and the changes. The next record is written only once this one is safely on
+// disk. So after a crash only the very last record can be half there, and what it said was never
+// promised to anybody. It is cut off.
 #pragma once
 
 #include <cstddef>
@@ -28,6 +29,8 @@ Found read_back(std::string_view bytes, const std::function<void(Change)>& each)
 
 class Journal {
  public:
+  static constexpr std::string_view kTitle = "feedlag journal 1\n";
+
   // Opens the file, or makes a new one, and hands every change in it to `each`, oldest first.
   Journal(std::string path, const std::function<void(Change)>& each);
   ~Journal();
@@ -46,7 +49,7 @@ class Journal {
 
  private:
   int open_file(const std::string& path, int flags) const;
-  void append(const std::vector<Change>& changes, Ms now);
+  void append(std::string_view bytes);
   void to_disk(int file) const;
   void folder_to_disk() const;
   [[noreturn]] void trouble(const std::string& what) const;

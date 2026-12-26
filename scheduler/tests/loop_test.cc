@@ -2,10 +2,8 @@
 #include "loop.h"
 
 #include <gtest/gtest.h>
-#include <unistd.h>
 
 #include <atomic>
-#include <filesystem>
 #include <fstream>
 #include <future>
 #include <iterator>
@@ -13,26 +11,21 @@
 #include <thread>
 #include <vector>
 
+#include "folder.h"
+
 namespace feedlag {
 namespace {
 
 struct Running {
   explicit Running(std::size_t slack = 1'000'000, const Rules& rules = {})
-      : folder([] {
-          std::string name = testing::TempDir() + "loop-XXXXXX";
-          return std::string(mkdtemp(name.data()));
-        }()),
-        table(rules),
-        journal(folder + "/journal", [](const Change&) {}),
+      : table(rules),
+        journal(folder.journal(), [](const Change&) {}),
         loop(table, journal, 1'000'000, slack) {
     table.wake(1'000'000);
     thread = std::thread(
         [this] { loop.run([this](const Table::Turn& turn) { handed_out += turn.out.size(); }); });
   }
-  ~Running() {
-    stop();
-    std::filesystem::remove_all(folder);
-  }
+  ~Running() { stop(); }
   void stop() {
     if (!thread.joinable()) return;
     loop.stop();
@@ -48,14 +41,15 @@ struct Running {
     answered.get_future().wait();
   }
   std::vector<Change> on_disk() const {
-    std::ifstream in(folder + "/journal", std::ios::binary);
+    std::ifstream in(folder.journal(), std::ios::binary);
     const std::string bytes{std::istreambuf_iterator<char>(in), {}};
     std::vector<Change> changes;
-    read_back(bytes, [&](Change c) { changes.push_back(std::move(c)); });
+    const auto records = std::string_view(bytes).substr(Journal::kTitle.size());
+    read_back(records, [&](Change c) { changes.push_back(std::move(c)); });
     return changes;
   }
 
-  const std::string folder;
+  const Folder folder;
   Table table;
   Journal journal;
   Loop loop;

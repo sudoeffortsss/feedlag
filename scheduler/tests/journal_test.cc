@@ -4,28 +4,19 @@
 
 #include <gtest/gtest.h>
 #include <sys/resource.h>
-#include <unistd.h>
 
 #include <csignal>
-#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
 #include <vector>
 
+#include "folder.h"
+
 namespace feedlag {
 namespace {
 
 using testing::ExitedWithCode;
-
-// A folder of its own for each test, gone afterwards.
-struct Folder {
-  Folder() { mkdtemp(name.data()); }
-  ~Folder() { std::filesystem::remove_all(name); }
-  std::string name = testing::TempDir() + "journal-XXXXXX";
-  std::string file = "";
-  std::string path() const { return name + "/journal"; }
-};
 
 std::string contents(const std::string& path) {
   std::ifstream in(path, std::ios::binary);
@@ -51,17 +42,17 @@ TEST(Journal, WhatWasWrittenIsThereAgain) {
   Folder folder;
   const std::vector<Change> first = {put(0, "a"), put(1, "@scope/b")}, second = {put(2, "c")};
   {
-    Opened fresh(folder.path());
+    Opened fresh(folder.journal());
     EXPECT_TRUE(fresh.changes.empty());
     fresh.journal.write(first, 1'000);
     fresh.journal.write({}, 1'001);
     fresh.journal.write(second, 1'002);
   }
-  Opened again(folder.path());
+  Opened again(folder.journal());
   EXPECT_EQ(again.changes, (std::vector<Change>{first[0], first[1], second[0]}));
   EXPECT_EQ(again.journal.last(), 1'002);
   EXPECT_EQ(again.journal.cut_off(), 0U);
-  EXPECT_EQ(again.journal.bytes(), contents(folder.path()).size());
+  EXPECT_EQ(again.journal.bytes(), contents(folder.journal()).size());
 }
 
 TEST(Journal, AHalfWrittenEndIsCutOffWhereverItStops) {
@@ -96,15 +87,15 @@ TEST(Journal, AnEndWithHolesIsCutOffToo) {
 
 TEST(Journal, GoesOnAfterACut) {
   Folder folder;
-  Opened(folder.path()).journal.write({put(0, "a")}, 1);
-  const std::string good = contents(folder.path());
-  overwrite(folder.path(), good + seal({put(1, "b")}, 2).substr(0, 30));
+  Opened(folder.journal()).journal.write({put(0, "a")}, 1);
+  const std::string good = contents(folder.journal());
+  overwrite(folder.journal(), good + seal({put(1, "b")}, 2).substr(0, 30));
   {
-    Opened second(folder.path());
+    Opened second(folder.journal());
     EXPECT_EQ(second.journal.cut_off(), 30U);
     second.journal.write({put(1, "c")}, 3);
   }
-  EXPECT_EQ(Opened(folder.path()).changes, (std::vector<Change>{put(0, "a"), put(1, "c")}));
+  EXPECT_EQ(Opened(folder.journal()).changes, (std::vector<Change>{put(0, "a"), put(1, "c")}));
 }
 
 // One flipped bit, anywhere before the last record. A crash cannot do that, so the jobs after it
@@ -119,17 +110,35 @@ TEST(JournalDeathTest, DamageInTheMiddleStopsTheProgram) {
     EXPECT_EQ(found.good, 0U) << at;
   }
   Folder folder;
-  std::string bytes = first + second;
-  bytes[20] = static_cast<char>(bytes[20] ^ 1);
-  overwrite(folder.path(), bytes);
-  EXPECT_EXIT(Opened{folder.path()}, ExitedWithCode(1), "damaged at byte 0");
-  EXPECT_EQ(contents(folder.path()), bytes) << "and it is left as it was, for somebody to look at";
+  std::string bytes = std::string(Journal::kTitle) + first + second;
+  bytes[40] = static_cast<char>(bytes[40] ^ 1);
+  overwrite(folder.journal(), bytes);
+  EXPECT_EXIT(Opened{folder.journal()}, ExitedWithCode(1), "damaged at byte 18");
+  EXPECT_EQ(contents(folder.journal()), bytes)
+      << "and it is left as it was, for somebody to look at";
+}
+
+// Somebody gives it the wrong file. Everything in there looks like one half-written record.
+TEST(JournalDeathTest, AFileOfSomebodyElseIsLeftAlone) {
+  Folder folder;
+  for (const std::string bytes : {"dear diary", "feedlag journal 2\n", "x"}) {
+    overwrite(folder.journal(), bytes);
+    EXPECT_EXIT(Opened{folder.journal()}, ExitedWithCode(1), "is not a journal");
+    EXPECT_EQ(contents(folder.journal()), bytes);
+  }
+}
+
+TEST(Journal, EvenTheTitleCanBeHalfWritten) {
+  Folder folder;
+  overwrite(folder.journal(), "feedlag jou");
+  Opened(folder.journal()).journal.write({put(0, "a")}, 1);
+  EXPECT_EQ(Opened(folder.journal()).changes, std::vector{put(0, "a")});
 }
 
 TEST(JournalDeathTest, OnlyOneSchedulerPerJournal) {
   Folder folder;
-  const Opened first(folder.path());
-  EXPECT_EXIT(Opened{folder.path()}, ExitedWithCode(1), "another scheduler is using");
+  const Opened first(folder.journal());
+  EXPECT_EXIT(Opened{folder.journal()}, ExitedWithCode(1), "another scheduler is using");
 }
 
 TEST(JournalDeathTest, AFullDiskStopsTheProgramAndNothingWrittenBeforeIsLost) {
@@ -138,14 +147,14 @@ TEST(JournalDeathTest, AFullDiskStopsTheProgramAndNothingWrittenBeforeIsLost) {
     std::signal(SIGXFSZ, SIG_IGN);
     const rlimit limit{.rlim_cur = 1'000, .rlim_max = 1'000};
     setrlimit(RLIMIT_FSIZE, &limit);  // this process may not write files longer than that
-    Opened journal(folder.path());
+    Opened journal(folder.journal());
     for (Slot n = 0;; ++n) {
       journal.journal.write({put(n, "a")}, n + 1);
       overwrite(folder.name + "/promised", std::to_string(n + 1));
     }
   };
   EXPECT_EXIT(fill_up(), ExitedWithCode(1), "cannot write");
-  const Opened after(folder.path());
+  const Opened after(folder.journal());
   EXPECT_EQ(std::to_string(after.changes.size()), contents(folder.name + "/promised"));
   EXPECT_GT(after.journal.cut_off(), 0U);
 }
@@ -156,7 +165,7 @@ TEST(Journal, StartingOverKeepsTheTableAndDropsTheHistory) {
   {
     Table table{Rules{}};
     table.wake(1'000);
-    Opened opened(folder.path());
+    Opened opened(folder.journal());
     for (Ms now = 1'000; now < 1'400; ++now) {
       table.put({.package = "p" + std::to_string(now), .rev = 1}, 60'000, now);
       table.put({.package = "short-lived", .rev = now}, 0, now);
@@ -166,16 +175,16 @@ TEST(Journal, StartingOverKeepsTheTableAndDropsTheHistory) {
     }
     table.everything([&](const Change& c) { before.push_back(c); });
     const std::size_t bytes = opened.journal.bytes();
-    overwrite(folder.path() + ".new", "left behind by a crash halfway through an earlier try");
+    overwrite(folder.journal() + ".new", "left behind by a crash halfway through an earlier try");
     opened.journal.start_over(table, 1'500);
     EXPECT_LT(opened.journal.bytes(), bytes / 3);
-    EXPECT_EQ(opened.journal.bytes(), contents(folder.path()).size());
+    EXPECT_EQ(opened.journal.bytes(), contents(folder.journal()).size());
 
     table.put({.package = "afterwards", .rev = 1}, 0, 1'600);
     before.push_back(table.take_changes().at(0));
     opened.journal.write({before.back()}, 1'600);
   }
-  EXPECT_EQ(Opened(folder.path()).changes, before);
+  EXPECT_EQ(Opened(folder.journal()).changes, before);
 }
 
 }  // namespace

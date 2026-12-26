@@ -5,13 +5,12 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <zlib.h>
 
 #include <cerrno>
 #include <cstring>
 #include <filesystem>
 #include <utility>
-
-#include "absl/crc/crc32c.h"
 
 namespace feedlag {
 namespace {
@@ -24,7 +23,9 @@ struct Head {
 static_assert(sizeof(Head) == 16);
 
 std::uint32_t checksum(std::string_view record) {
-  return static_cast<std::uint32_t>(absl::ComputeCrc32c(record.substr(sizeof(Head::sum))));
+  record.remove_prefix(sizeof(Head::sum));
+  const auto* bytes = reinterpret_cast<const Bytef*>(record.data());
+  return static_cast<std::uint32_t>(crc32_z(0, bytes, record.size()));
 }
 
 // The whole record at the front of `in`, or nothing.
@@ -81,20 +82,26 @@ Journal::Journal(std::string path, const std::function<void(Change)>& each)
   if (fstat(file_, &info) != 0) trouble("look at");
   const auto size = static_cast<std::size_t>(info.st_size);
   if (size > 0) {
-    void* bytes = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, file_, 0);
-    if (bytes == MAP_FAILED) trouble("read");
-    const Found found = read_back({static_cast<const char*>(bytes), size}, each);
-    munmap(bytes, size);
-    if (found.damaged) {
-      give_up(path_ + " is damaged at byte " + std::to_string(found.good) +
-              ", with good records after it. A crash does not do that, so I am not guessing");
+    void* start = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, file_, 0);
+    if (start == MAP_FAILED) trouble("read");
+    const std::string_view bytes(static_cast<const char*>(start), size);
+    if (bytes.starts_with(kTitle)) {
+      const Found found = read_back(bytes.substr(kTitle.size()), each);
+      bytes_ = kTitle.size() + found.good;
+      changes_ = found.changes;
+      last_ = found.last;
+      if (found.damaged) {
+        give_up(path_ + " is damaged at byte " + std::to_string(bytes_) +
+                ", and good records follow. A crash cannot do that. Not starting");
+      }
+    } else if (!kTitle.starts_with(bytes)) {  // the very first write can be cut off as well
+      give_up(path_ + " is not a journal of this version. Not touching it");
     }
-    bytes_ = found.good;
-    changes_ = found.changes;
-    last_ = found.last;
-    cut_off_ = size - found.good;
+    munmap(start, size);
+    cut_off_ = size - bytes_;
     if (cut_off_ > 0 && ftruncate(file_, static_cast<off_t>(bytes_)) != 0) trouble("shorten");
   }
+  if (bytes_ == 0) append(kTitle);
   to_disk(file_);
   folder_to_disk();
 }
@@ -106,7 +113,8 @@ Journal::~Journal() {
 
 void Journal::write(const std::vector<Change>& changes, Ms now) {
   if (changes.empty()) return;
-  append(changes, now);
+  append(seal(changes, now));
+  changes_ += changes.size();
   to_disk(file_);
 }
 
@@ -114,14 +122,18 @@ void Journal::start_over(const Table& table, Ms now) {
   const std::string fresh = path_ + ".new";
   const int old = std::exchange(file_, open_file(fresh, O_TRUNC));
   bytes_ = changes_ = 0;
+  append(kTitle);
   std::vector<Change> some;
+  const auto write_some = [&] {
+    append(seal(some, now));
+    changes_ += some.size();
+    some.clear();
+  };
   table.everything([&](const Change& change) {
     some.push_back(change);
-    if (some.size() < 10'000) return;
-    append(some, now);
-    some.clear();
+    if (some.size() == 10'000) write_some();
   });
-  append(some, now);
+  write_some();
   to_disk(file_);
   if (rename(fresh.c_str(), path_.c_str()) != 0) trouble("replace");
   folder_to_disk();
@@ -134,16 +146,13 @@ int Journal::open_file(const std::string& path, int flags) const {
   return file;
 }
 
-void Journal::append(const std::vector<Change>& changes, Ms now) {
-  const std::string record = seal(changes, now);
-  for (std::size_t sent = 0; sent < record.size();) {
-    const ssize_t n = ::write(file_, record.data() + sent, record.size() - sent);
-    if (n < 0 && errno == EINTR) continue;
-    if (n < 0) trouble("write");
-    sent += static_cast<std::size_t>(n);
+void Journal::append(std::string_view bytes) {
+  bytes_ += bytes.size();
+  while (!bytes.empty()) {
+    const ssize_t written = ::write(file_, bytes.data(), bytes.size());
+    if (written < 0 && errno != EINTR) trouble("write");
+    if (written > 0) bytes.remove_prefix(static_cast<std::size_t>(written));
   }
-  bytes_ += record.size();
-  changes_ += changes.size();
 }
 
 // If this fails there is no telling what is on the disk, and trying again can report a success
