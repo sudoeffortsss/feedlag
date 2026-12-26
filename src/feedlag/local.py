@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from pymongo import MongoClient
-from pymongo.errors import OperationFailure, ServerSelectionTimeoutError
+from pymongo.errors import AutoReconnect, OperationFailure, ServerSelectionTimeoutError
 
 from .config import DISK
 
@@ -187,19 +187,33 @@ def start_database(home: Path, programs: list[Program]) -> str:
     programs.append(database)
     uri = f"mongodb://127.0.0.1:{port}/?directConnection=true"
     client: MongoClient[dict[str, Any]] = MongoClient(uri, serverSelectionTimeoutMS=30_000)
-    member = {"_id": "rs0", "members": [{"_id": 0, "host": f"127.0.0.1:{port}"}]}
-    try:
-        client.admin.command("replSetInitiate", member)
-    except ServerSelectionTimeoutError:
-        raise SystemExit(f"the database did not start, {database.log} says why") from None
-    except OperationFailure:  # it was set up before, on another port
-        old = client.admin.command("replSetGetConfig")["config"]
-        again = old | {"version": old["version"] + 1, "members": member["members"]}
-        client.admin.command("replSetReconfig", again, force=True)
-    while not client.admin.command("hello").get("isWritablePrimary"):
+    ready, give_up = False, time.monotonic() + 60
+    while not ready:
+        try:
+            ready = _takes_writes(client, f"127.0.0.1:{port}")
+        except ServerSelectionTimeoutError:
+            raise SystemExit(f"the database did not start, {database.log} says why") from None
+        except (AutoReconnect, OperationFailure):
+            # One that wakes up on another port than last time hangs up on everybody once, a moment
+            # after it has begun to listen.
+            if time.monotonic() > give_up:
+                raise
         time.sleep(0.05)
     client.close()
     return uri
+
+
+def _takes_writes(client: MongoClient[dict[str, Any]], address: str) -> bool:
+    """Make it a replica set of one at this address, whatever it was before, and see if it is up."""
+    members = [{"_id": 0, "host": address}]
+    try:
+        client.admin.command("replSetInitiate", {"_id": "rs0", "members": members})
+    except OperationFailure:  # it has been one before
+        config = client.admin.command("replSetGetConfig")["config"]
+        if config["members"][0]["host"] != address:
+            again = config | {"version": config["version"] + 1, "members": members}
+            client.admin.command("replSetReconfig", again, force=True)
+    return bool(client.admin.command("hello").get("isWritablePrimary"))
 
 
 def _stop_leftover(data: Path) -> None:

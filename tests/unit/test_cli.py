@@ -7,9 +7,10 @@ from collections.abc import Iterator
 from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
-from pymongo.errors import ServerSelectionTimeoutError
+from pymongo.errors import AutoReconnect, OperationFailure, ServerSelectionTimeoutError
 
 from feedlag import cli, local
 from feedlag.adapters.disk import DiskLedger, DiskQueue
@@ -103,6 +104,37 @@ def test_a_database_that_does_not_start(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(local, "MongoClient", Nobody)
     with pytest.raises(SystemExit, match=r"did not start, .*database\.log says why"):
         cli.main(["local", "--home", str(tmp_path), "--port", str(local.free_port())])
+
+
+def test_a_database_that_hangs_up_on_us(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It does that once when it wakes up on another port, whatever we are asking at that moment."""
+    monkeypatch.setenv("MONGOD", "/usr/bin/false")
+    asked: list[str] = []
+
+    class Restless:
+        def __init__(self, *_: object, **__: object) -> None:
+            self.admin, self.host = self, "127.0.0.1:1"
+
+        def command(self, name: str, config: Any = None, **_: object) -> Any:
+            asked.append(name)
+            if asked.count(name) == 1:
+                raise AutoReconnect("connection closed")
+            match name:
+                case "replSetInitiate":
+                    raise OperationFailure("already initialized")
+                case "replSetReconfig":
+                    assert config["version"] == 4
+                    self.host = config["members"][0]["host"]
+            old = {"version": 3, "members": [{"host": self.host}]}
+            return {"config": old, "isWritablePrimary": True}
+
+        def close(self) -> None: ...
+
+    monkeypatch.setattr(local, "MongoClient", Restless)
+    programs: list[local.Program] = []
+    port = local.start_database(tmp_path, programs).split(":")[2].split("/")[0]
+    assert port in programs[0].command
+    assert asked.count("replSetReconfig") == 2
 
 
 def test_a_taken_port_is_said_before_anything_starts(tmp_path: Path) -> None:
