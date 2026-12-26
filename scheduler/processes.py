@@ -13,6 +13,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
+# Starting programs from one that uses gRPC. It never forks to go on in the copy, so no help needed,
+# and no messages about it.
+os.environ.setdefault("GRPC_ENABLE_FORK_SUPPORT", "0")
+
 PROGRAM = shlex.split(os.environ.get("SCHEDULER", str(ROOT / "scheduler/build/plain/scheduler")))
 
 

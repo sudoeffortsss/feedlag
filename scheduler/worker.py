@@ -7,6 +7,7 @@ an npm it only waits a moment instead of asking.
 from __future__ import annotations
 
 import json
+import logging
 import sys
 import time
 
@@ -16,6 +17,7 @@ from feedlag.ports import Reply
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.ERROR)  # losing the scheduler is part of the plan here
     address, name, path, seconds, *npm_at = sys.argv[1:]
     queue = SchedulerQueue(address, name=name, listen=1.0)
     npm = PoliteNpm(PublicNpm(documents=npm_at[0], per_second=1_000), queue) if npm_at else None

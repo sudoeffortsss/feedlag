@@ -14,6 +14,7 @@ Two books are compared at the end: what the workers wrote down, and the schedule
 from __future__ import annotations
 
 import json
+import logging
 import random
 import statistics
 import struct
@@ -34,6 +35,13 @@ from .processes import Process, Scheduler, worker
 FROZEN_FOR, BREAK = 30.0, 60
 THROUGH = ("finished", "no longer had")  # the worker got to the end of the job
 PUT, DONE = 1, 5  # kinds of change, see src/change.h
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """A worker that is killed hangs up in the middle of an answer. That is the plan."""
 
 
 class Npm:
@@ -60,8 +68,7 @@ class Npm:
 
             def log_message(self, format: str, *args: Any) -> None: ...
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.server.daemon_threads = True
+        self.server = Server(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.address = f"http://127.0.0.1:{self.server.server_port}"
 
@@ -245,6 +252,7 @@ DRILLS = {
 
 
 def main() -> int:
+    logging.basicConfig(level=logging.ERROR)
     kind, times = sys.argv[1], int(sys.argv[2])
     home = Path(tempfile.mkdtemp(prefix=f"drill-{kind}-"))
     stage = Stage(home, every=1.0, per_second=10) if kind == "npm" else Stage(home)
