@@ -1,0 +1,348 @@
+"""The in-memory versions and the real ones must behave the same, so both run the same tests.
+
+Without this, a green unit test would only say that the code agrees with our own idea of SQS.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any
+
+import pytest
+
+from feedlag.adapters import aws as real
+from feedlag.adapters.memory import (
+    JumpClock,
+    MemoryLedger,
+    MemoryQueue,
+    MemoryRaw,
+    MemoryRecords,
+)
+from feedlag.adapters.mongo import MongoRecords
+from feedlag.core.record import Record, taken_down
+from feedlag.ports import Ledger, Position, Queue, Raw, Records, State, Update
+
+NOW = 1_800_000_000.0
+
+
+def up(package: str = "left-pad", rev: int = 5, seen_at: float = NOW) -> Update:
+    return Update(package, rev, 1_000 + rev, False, seen_at)
+
+
+# The ledger
+
+
+@pytest.fixture(params=["memory", "dynamodb"])
+def ledger(request: pytest.FixtureRequest) -> Ledger:
+    if request.param == "memory":
+        return MemoryLedger()
+    aws, name = request.getfixturevalue("aws"), request.getfixturevalue("name")
+    real.make_tables(aws("sqs"), aws("dynamodb"), aws("s3"), name)
+    return real.DynamoLedger(aws("dynamodb"), name)
+
+
+def test_a_line_is_opened_once(ledger: Ledger) -> None:
+    assert ledger.announce(up(), NOW + 20)
+    assert not ledger.announce(up(), NOW + 99)
+    entry = ledger.find("left-pad", 5)
+    assert entry is not None
+    assert (entry.update, entry.state, entry.next_at) == (up(), State.OPEN, NOW + 20)
+    assert ledger.find("left-pad", 6) is None
+
+
+def test_known(ledger: Ledger) -> None:
+    many = [up(f"p{n}", n) for n in range(1, 251)]
+    for u in many[::2]:
+        ledger.announce(u, NOW)
+    assert ledger.known(many + many[:5]) == {(u.package, u.rev) for u in many[::2]}
+
+
+def test_one_try_after_another(ledger: Ledger) -> None:
+    ledger.announce(up(), NOW + 20)
+    assert ledger.start(up(), "w1", NOW + 20).held_by == "w1"
+    ledger.note(up(), "older: got 4, waiting for 5", NOW + 21, NOW + 26)
+    entry = ledger.start(up(), "w2", NOW + 26)
+    assert (entry.tries, entry.deaths, entry.held_by) == (1, 0, "w2")
+    assert ledger.settle(up(), State.RECORDED, NOW + 27, got_rev=5)
+    done = ledger.find("left-pad", 5)
+    assert done is not None
+    assert (done.state, done.got_rev, done.settled_at) == (State.RECORDED, 5, NOW + 27)
+    assert (done.tries, done.held_by) == (1, "")
+    assert [event for _, event in done.log] == [
+        "seen in the feed",
+        "older: got 4, waiting for 5",
+        "recorded at revision 5",
+    ]
+
+
+def test_a_worker_that_never_signs_off_counts_as_a_death(ledger: Ledger) -> None:
+    ledger.announce(up(), NOW)
+    ledger.start(up(), "w1", NOW)
+    entry = ledger.start(up(), "w2", NOW + 180)
+    assert (entry.deaths, entry.held_by) == (1, "w2")
+    ledger.release(up(), "our side failed: ConnectionError", NOW + 181, NOW + 211)
+    entry = ledger.start(up(), "w3", NOW + 211)
+    assert (entry.deaths, entry.tries) == (1, 0)  # signing off is not dying
+
+
+def test_start_opens_a_line_that_is_missing(ledger: Ledger) -> None:
+    entry = ledger.start(up(), "w1", NOW)
+    assert (entry.state, entry.held_by, entry.update) == (State.OPEN, "w1", up())
+    assert not ledger.announce(up(), NOW)
+
+
+def test_the_first_ending_stands(ledger: Ledger) -> None:
+    ledger.announce(up(), NOW)
+    ledger.start(up(), "w1", NOW)
+    assert ledger.settle(up(), State.PARKED, NOW + 1, got_rev=None, reason="missing")
+    assert not ledger.settle(up(), State.RECORDED, NOW + 2, got_rev=5)
+    entry = ledger.start(up(), "w2", NOW + 3)
+    assert (entry.state, entry.reason, entry.got_rev) == (State.PARKED, "missing", None)
+
+
+def test_only_a_parked_line_can_be_reopened(ledger: Ledger) -> None:
+    ledger.announce(up(), NOW)
+    assert not ledger.reopen(up(), NOW)
+    ledger.start(up(), "w1", NOW)
+    ledger.note(up(), "missing", NOW, NOW)
+    ledger.start(up(), "w1", NOW)
+    ledger.settle(up(), State.PARKED, NOW + 1, got_rev=None, reason="missing")
+    assert ledger.reopen(up(), NOW + 2)
+    entry = ledger.find("left-pad", 5)
+    assert entry is not None
+    assert (entry.state, entry.tries, entry.settled_at) == (State.OPEN, 0, None)
+    assert [e.update for e in ledger.oldest(State.OPEN, 5)] == [up()]
+    assert ledger.oldest(State.PARKED, 5) == []
+
+
+def test_the_oldest_ones_on_each_shelf(ledger: Ledger) -> None:
+    for n in (3, 1, 2, 4, 5):
+        ledger.announce(up(f"p{n}", 1, NOW + n), NOW)
+    ledger.start(up("p1", 1, NOW + 1), "w", NOW)
+    ledger.settle(up("p1", 1, NOW + 1), State.RECORDED, NOW, got_rev=1)
+    ledger.start(up("p3", 1, NOW + 3), "w", NOW)
+    ledger.settle(up("p3", 1, NOW + 3), State.PARKED, NOW, got_rev=None, reason="missing")
+    assert [e.update.package for e in ledger.oldest(State.OPEN, 2)] == ["p2", "p4"]
+    assert [e.update.package for e in ledger.oldest(State.PARKED, 2)] == ["p3"]
+
+
+def test_reports_come_back_newest_first(ledger: Ledger) -> None:
+    for n in range(3):
+        ledger.keep_report("drill", NOW + n, {"lost": 0, "n": n})
+    ledger.keep_report("books", NOW, {"lost": 0})
+    assert ledger.reports("drill", 2) == [
+        {"at": NOW + 2, "lost": 0, "n": 2},
+        {"at": NOW + 1, "lost": 0, "n": 1},
+    ]
+    assert ledger.reports("nothing", 2) == []
+
+
+def test_the_history_of_one_package(ledger: Ledger) -> None:
+    for u in (up("a", 7), up("a", 5), up("b", 6), up("a", 12)):
+        ledger.announce(u, NOW)
+    assert [e.update.rev for e in ledger.history("a")] == [5, 7, 12]
+    assert ledger.history("nobody") == []
+
+
+def test_everything_leaves_out_our_place_in_the_feed(ledger: Ledger) -> None:
+    ledger.save_position(Position(7, NOW), None)
+    ledger.keep_report("books", NOW, {"lost": 0})
+    ledger.announce(up(), NOW)
+    assert [e.update for e in ledger.everything()] == [up()]
+
+
+def test_our_place_moves_only_if_nobody_else_moved_it(ledger: Ledger) -> None:
+    first = Position(10, NOW, ((NOW, 10),))
+    assert ledger.load_position() is None
+    assert ledger.save_position(first, None)
+    assert not ledger.save_position(first, None)
+    second = Position(20, NOW, ((NOW, 10), (NOW + 60, 20)))
+    assert ledger.save_position(second, first)
+    assert not ledger.save_position(Position(30, NOW), first)
+    assert ledger.load_position() == second
+
+
+def test_two_workers_start_at_the_same_moment(ledger: Ledger) -> None:
+    """Both may go ahead: the record store decides. But the line must not fall apart."""
+    ledger.announce(up(), NOW)
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda n: ledger.start(up(), f"w{n}", NOW), range(8)))
+        ends = list(
+            pool.map(lambda n: ledger.settle(up(), State.RECORDED, NOW + n, got_rev=5), range(8))
+        )
+    assert ends.count(True) == 1
+
+
+# The queue
+
+
+class Clockwork:
+    """Moves both clocks: jumps for the in-memory queue, really waits for SQS."""
+
+    def __init__(self, jump: JumpClock | None) -> None:
+        self.jump = jump
+
+    def wait(self, seconds: float) -> None:
+        if self.jump:
+            self.jump.sleep(seconds)
+        else:
+            time.sleep(seconds + 0.1)
+
+
+@pytest.fixture(params=["memory", "sqs"])
+def queue_and_time(request: pytest.FixtureRequest) -> tuple[Queue, Clockwork]:
+    if request.param == "memory":
+        clock = JumpClock()
+        return MemoryQueue(clock, hold=2), Clockwork(clock)
+    aws, name = request.getfixturevalue("aws"), request.getfixturevalue("name")
+    url = real.make_tables(aws("sqs"), aws("dynamodb"), aws("s3"), name)
+    return real.SqsQueue(aws("sqs"), url, hold=2, listen=0), Clockwork(None)
+
+
+def test_a_message_waits_before_it_is_handed_out(queue_and_time: tuple[Queue, Clockwork]) -> None:
+    queue, clock = queue_and_time
+    queue.put([up()], 1)
+    assert queue.take(10) == []
+    assert (queue.counts().ready, queue.counts().held) == (0, 1)
+    clock.wait(1)
+    [job] = queue.take(10)
+    assert job.update == up()
+    queue.done(job)
+    clock.wait(2)
+    assert queue.take(10) == []
+
+
+def test_a_message_comes_back_if_nobody_finishes_it(
+    queue_and_time: tuple[Queue, Clockwork],
+) -> None:
+    queue, clock = queue_and_time
+    queue.put([up()], 0)
+    assert len(queue.take(10)) == 1
+    assert queue.take(10) == []
+    clock.wait(2)
+    assert len(queue.take(10)) == 1
+
+
+def test_putting_one_back_does_not_hold_up_the_others(
+    queue_and_time: tuple[Queue, Clockwork],
+) -> None:
+    queue, clock = queue_and_time
+    queue.put([up("a"), up("b")], 0)
+    jobs = {j.update.package: j for j in queue.take(10)}
+    queue.later(jobs["a"], 1)
+    queue.done(jobs["b"])
+    assert queue.take(10) == []
+    clock.wait(1)
+    assert [j.update.package for j in queue.take(10)] == ["a"]
+
+
+def test_more_than_ten_at_once(queue_and_time: tuple[Queue, Clockwork]) -> None:
+    queue, _ = queue_and_time
+    queue.put([up(f"p{n}") for n in range(37)], 0)
+    got: set[str] = set()
+    while jobs := queue.take(10):
+        got |= {j.update.package for j in jobs}
+    assert len(got) == 37
+
+
+def test_sqs_refusing_part_of_a_batch(aws: Any, name: str, monkeypatch: Any) -> None:
+    """The call answers 200 even when single messages in it were refused."""
+    client = aws("sqs")
+    queue = real.SqsQueue(client, client.create_queue(QueueName=name)["QueueUrl"], listen=0)
+    send, calls = client.send_message_batch, []
+
+    def picky(QueueUrl: str, Entries: list[Any]) -> Any:
+        calls.append(len(Entries))
+        if len(calls) > refusals:
+            return send(QueueUrl=QueueUrl, Entries=Entries)
+        good = send(QueueUrl=QueueUrl, Entries=Entries[1:]) if Entries[1:] else {}
+        return {**good, "Failed": [{"Id": Entries[0]["Id"], "Code": "busy", "SenderFault": False}]}
+
+    monkeypatch.setattr(client, "send_message_batch", picky)
+    monkeypatch.setattr(real.time, "sleep", lambda _: None)
+    refusals = 1
+    queue.put([up(f"p{n}") for n in range(10)], 0)
+    assert calls == [10, 1]
+    assert len(queue.take(10)) == 10
+    refusals = 99
+    with pytest.raises(real.NotQueued):
+        queue.put([up()], 0)
+
+
+# The records
+
+
+@pytest.fixture(params=["memory", "mongodb"])
+def records(request: pytest.FixtureRequest) -> Iterator[Records]:
+    if request.param == "memory":
+        yield MemoryRecords()
+        return
+    name = request.getfixturevalue("name")
+    store = MongoRecords(request.getfixturevalue("mongo_uri"), name)
+    yield store
+    store.client.drop_database(name)
+    store.client.close()
+
+
+def rec(rev: int, owners: list[str] | None = None) -> Record:
+    return {**taken_down("left-pad", rev, 1), "owners": owners or []}
+
+
+def test_a_record_is_written_only_over_the_one_we_read(records: Records) -> None:
+    assert records.load("left-pad") is None
+    assert records.save(rec(5), None)
+    assert not records.save(rec(6), None)
+    assert records.save(rec(6), 5)
+    assert not records.save(rec(7), 5)
+    assert records.load("left-pad") == rec(6)
+    assert records.revisions(["left-pad", "nobody"]) == {"left-pad": 6}
+
+
+def test_the_latest_changes(records: Records) -> None:
+    if isinstance(records, MongoRecords):
+        records.make_indexes()
+    for n, at in enumerate([5, 0, 9, 7]):
+        records.save({**taken_down(f"p{n}", 1, 1), "changed_at": at}, None)
+    assert [r["_id"] for r in records.latest_changes(2)] == ["p2", "p3"]
+    assert len(records.latest_changes(10)) == 3
+
+
+def test_twenty_writers_and_fifty_updates(records: Records) -> None:
+    """Everyone keeps adding their mark to the same record. No mark may go missing."""
+    records.save(rec(1), None)
+
+    def add(n: int) -> None:
+        while True:
+            held = records.load("left-pad")
+            assert held is not None
+            if records.save(rec(held["rev"] + 1, [*held["owners"], str(n)]), held["rev"]):
+                return
+
+    with ThreadPoolExecutor(20) as pool:
+        list(pool.map(add, range(50)))
+    end = records.load("left-pad")
+    assert end is not None
+    assert end["rev"] == 51
+    assert sorted(map(int, end["owners"])) == list(range(50))
+
+
+# The raw store
+
+
+@pytest.fixture(params=["memory", "s3"])
+def raw(request: pytest.FixtureRequest) -> Raw:
+    if request.param == "memory":
+        return MemoryRaw()
+    aws, name = request.getfixturevalue("aws"), request.getfixturevalue("name")
+    real.make_tables(aws("sqs"), aws("dynamodb"), aws("s3"), name)
+    return real.S3Raw(aws("s3"), name)
+
+
+def test_pages_come_back_as_they_went_in(raw: Raw) -> None:
+    pages = [[up("a", 1), up("@scope/b", 2)], [up("c", 3)]]
+    for page in pages:
+        raw.keep_page(page)
+    raw.keep_record(up("@scope/b", 2), rec(2))
+    assert list(raw.pages()) == pages
