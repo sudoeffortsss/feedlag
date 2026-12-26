@@ -21,7 +21,9 @@ def found(old: Record | None, new: Record, since: float = T0) -> list[Change]:
 
 
 def kinds(old: Record | None, new: Record, since: float = T0) -> list[str]:
-    return [c["kind"] for c in found(old, new, since)]
+    named = [c["kind"] for c in found(old, new, since)]
+    assert set(named) <= set(changes.KINDS)  # the page counts only those it knows
+    return named
 
 
 BASE: Versions = {"1.0.0": (T0 - 10 * DAY, manifest()), "1.1.0": (T0 - 5 * DAY, manifest())}

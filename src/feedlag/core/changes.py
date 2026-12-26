@@ -14,6 +14,15 @@ from . import semver
 from .record import Change, Record, Version
 
 QUIET_SECONDS = 365 * 86_400
+KINDS = (
+    "woke_up",
+    "install_script_added",
+    "new_publisher",
+    "owners_changed",
+    "version_removed",
+    "package_removed",
+    "package_returned",
+)
 
 
 def compare(old: Record | None, new: Record, *, watching_since: int, now: int) -> list[Change]:

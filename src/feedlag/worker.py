@@ -26,7 +26,7 @@ log = logging.getLogger("feedlag.worker")
 MOST_RACES = 20
 MOST_DEATHS = 3
 OUR_SIDE = "our side failed"
-BIG = 8_000_000  # bytes; the largest document we have seen has 78.6 million
+BIG = 8_000_000  # bytes; the largest document we have seen has 78.7 million
 
 
 class TooManyRaces(RuntimeError):
@@ -99,7 +99,8 @@ class Worker:
         started = self.clock.now()
         reply = self.npm.document(update.package)
         metrics.NPM_SECONDS.observe(max(0.0, self.clock.now() - started))
-        # Opened up, a document takes several times its size in memory. Big ones go one at a time.
+        # Opened up, the largest one takes 569 MB of memory, seven times its size. Two of them at
+        # once would be the end of a worker with 1 GB, so big ones go one at a time.
         with self._one_big if len(reply.body) > BIG else nullcontext():
             answer = answers.read(
                 reply.status,
@@ -136,8 +137,10 @@ class Worker:
             if self.records.save(
                 changes.merge(held, fresh, found), held["rev"] if held is not None else None
             ):
+                today = int(self.clock.now() // 86_400)
                 for change in found:
                     metrics.CHANGES.labels(change["kind"]).inc()
+                    self.ledger.add_up(f"change-{change['kind']}", today, 1)
                 return fresh["rev"]
             metrics.RACES.inc()
         raise TooManyRaces(fresh["_id"])

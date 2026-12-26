@@ -20,6 +20,7 @@ import orjson
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from . import metrics
+from .core.changes import KINDS
 from .ports import PUT_BACK, Clock, Entry, Ledger, Queue, Records, State
 
 log = logging.getLogger("feedlag.status")
@@ -98,15 +99,17 @@ def write_down(ledger: Ledger, queue: Queue, now: float) -> None:
 
 
 def snapshot(ledger: Ledger, queue: Queue, records: Records, now: float) -> dict[str, Any]:
-    minutes = ledger.reports("minute", GRAPH)
+    minutes, month = ledger.reports("minute", GRAPH), int(now // 86_400) - 29
+    found = {kind: sum(ledger.added_up(f"change-{kind}", month).values()) for kind in KINDS}
     return {
         "at": now,
         **look(ledger, queue, now),
         "minutes": [[m["at"], m["seen"], m["open"], m["oldest"]] for m in reversed(minutes)],
-        "npm_requests": sum(ledger.added_up("npm", int(now // 86_400) - 29).values()),
+        "npm_requests": sum(ledger.added_up("npm", month).values()),
         "npm_limit": NPM_LIMIT,
         "checks": ledger.reports("books", 24),
         "drills": ledger.reports("drill", 10),
+        "found": sorted(((k, n) for k, n in found.items() if n), key=lambda x: -x[1]),
         "changes": [
             {"package": r["_id"], **{k: v for k, v in r["changes"][-1].items() if k != "detail"}}
             for r in records.latest_changes(10)

@@ -63,6 +63,12 @@ def test_the_numbers(box: OneBox) -> None:
     assert got["npm_requests"] == 50
     assert got["minutes"] == [[box.clock.now(), 5, 2, got["oldest"]]]
     assert [c["package"] for c in got["changes"]] == ["quiet"]
+    assert dict(got["found"]) == {
+        "woke_up": 1,
+        "install_script_added": 1,
+        "new_publisher": 1,
+        "owners_changed": 1,
+    }
 
 
 def test_more_than_we_look_into_are_still_counted(
