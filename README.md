@@ -72,8 +72,9 @@ The commands need the development tools: `make env && . .venv/bin/activate`.
 
 ## What it does not do
 
-- npm's feed shows only the last change of each package. If one changes twice within 15 seconds,
-  nobody ever sees the first. "None is missing" means every update the feed has shown us.
+- npm's feed shows only the last change of each package. If one changes again before we have looked,
+  nobody ever sees the first. We look every 15 seconds. A line that npm writes down late is seen when
+  we look back, within five minutes. "None is missing" means every update the feed has shown us.
 - People are never named. Who published a version is stored as a mark made with a secret key.
 - npm calls every project that publishes from GitHub "GitHub Actions". Which repository a version was
   built from is not stored here, so a package that is suddenly published from somebody else's

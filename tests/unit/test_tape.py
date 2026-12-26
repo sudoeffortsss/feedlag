@@ -203,4 +203,6 @@ def test_the_first_answer_to_one_update_of_every_page(
         ("p1", 1, "ready", 5),
     ]
     assert first_answer.main(["count", str(out)]) == 0
-    assert "1 of them, 33%, did not get what had been announced" in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert "1 of them, 33%, did not get what had been announced" in said
+    assert said.endswith("by its number of lines: 33%\n")  # two lines of six

@@ -77,6 +77,10 @@ def count(path: Path) -> None:
     for kind, n in kinds.most_common():
         if kind not in FINE:
             print(f"  {n:5} {WHAT[kind]}")
+    # One update speaks for its whole page, and a page with a hundred lines says more than one with
+    # three.
+    share = sum(x["page"] for x in lines if x["answer"] not in FINE) / sum(x["page"] for x in lines)
+    print(f"with every page counted by its number of lines: {share:.0%}")
 
 
 def main(argv: list[str] | None = None) -> int:
