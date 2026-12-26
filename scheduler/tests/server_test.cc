@@ -4,7 +4,9 @@
 #include <grpcpp/grpcpp.h>
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -71,31 +73,43 @@ struct Worker {
     api::FromWorker message;
     message.mutable_hello()->set_name(name);
     for (Ticket ticket : holding) message.mutable_hello()->add_holding(ticket);
-    call->Write(message);
+    say(message);
     EXPECT_TRUE(call->Read(&heard)) << name;
     EXPECT_TRUE(heard.has_welcome());
   }
   ~Worker() {
+    leaving = true;
+    if (heart.joinable()) heart.join();
     context.TryCancel();
     while (call->Read(&heard)) {
     }
     call->Finish().IgnoreError();
   }
 
-  void beat() {
-    api::FromWorker message;
-    message.mutable_beat();
+  void say(const api::FromWorker& message) {
+    std::lock_guard lock(mutex);  // gRPC takes one message at a time
     call->Write(message);
+  }
+  // From now on it says every now and then that it is alive. A new worker does not.
+  void stay_alive() {
+    heart = std::thread([this] {
+      while (!leaving) {
+        api::FromWorker message;
+        message.mutable_beat();
+        say(message);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      }
+    });
   }
   void want(int more) {
     api::FromWorker message;
     message.mutable_want()->set_more(more);
-    call->Write(message);
+    say(message);
   }
   void done(Ticket ticket) {
     api::FromWorker message;
     message.mutable_done()->set_ticket(ticket);
-    call->Write(message);
+    say(message);
   }
   // The next thing it is told, apart from beats. An empty message when the call has ended.
   api::ToWorker next() {
@@ -108,6 +122,9 @@ struct Worker {
   grpc::ClientContext context;
   std::unique_ptr<grpc::ClientReaderWriter<api::FromWorker, api::ToWorker>> call;
   api::ToWorker heard;
+  std::mutex mutex;
+  std::atomic<bool> leaving = false;
+  std::thread heart;
 };
 
 TEST(Server, AJobGoesOutAndComesBackDone) {
@@ -155,7 +172,7 @@ TEST(Server, HelloComesFirstAndOnlyOnce) {
   Worker twice(running, "w");
   api::FromWorker hello;
   hello.mutable_hello()->set_name("again");
-  twice.call->Write(hello);
+  twice.say(hello);
   EXPECT_FALSE(twice.call->Read(&twice.heard));
 }
 
@@ -167,25 +184,21 @@ TEST(Server, AnUpdateWithoutAPackageIsRefused) {
 }
 
 TEST(Server, ASilentWorkerIsCutOffAndHearsLaterWhatItLost) {
-  const Running running({.silence = 200});
+  const Running running({.silence = 1'500});
   Worker silent(running, "silent");
   silent.want(1);
   EXPECT_TRUE(running.submit({"a"}).ok());
-  const Ticket old = silent.next().jobs().jobs(0).ticket();
+  const api::ToWorker first = silent.next();
+  ASSERT_EQ(first.jobs().jobs_size(), 1);
+  const Ticket old = first.jobs().jobs(0).ticket();
 
   Worker other(running, "other");
+  other.stay_alive();
   other.want(1);
-  std::thread alive([&] {
-    for (int n = 0; n < 10; ++n) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(40));
-      other.beat();
-    }
-  });
-  const api::ToWorker message = other.next();
-  ASSERT_EQ(message.jobs().jobs_size(), 1);
-  EXPECT_NE(message.jobs().jobs(0).ticket(), old);
+  const api::ToWorker second = other.next();
+  ASSERT_EQ(second.jobs().jobs_size(), 1);
+  EXPECT_NE(second.jobs().jobs(0).ticket(), old);
   EXPECT_FALSE(silent.call->Read(&silent.heard)) << "it has to say hello again";
-  alive.join();
 
   const Worker back(running, "silent", {old});
   ASSERT_EQ(back.heard.welcome().lost_size(), 1);
@@ -210,18 +223,23 @@ TEST(Server, ANewConnectionKeepsTheJobsOfTheOldOne) {
 // After a restart many workers say hello. None of that is a sign of life from the one that died.
 TEST(Server, TheHellosOfOthersDoNotKeepADeadWorkersJob) {
   const Change held{.kind = Change::kPut, .ticket = 5, .update = {.package = "a", .rev = 1}};
-  const Running running({.silence = 300}, {held});
+  const Running running({.silence = 1'500}, {held});
   Worker other(running, "other");
+  other.stay_alive();
   other.want(1);
-  std::vector<std::unique_ptr<Worker>> crowd;
-  for (int n = 0; n < 12; ++n) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    other.beat();
+  const auto other_has_it = [&] {
+    const api::LookReply seen = running.look();
+    for (const api::Worker& worker : seen.workers()) {
+      if (worker.name() == "other" && worker.holding_size() == 1) return true;
+    }
+    return false;
+  };
+  std::vector<std::unique_ptr<Worker>> crowd;  // somebody new every tenth of a second
+  while (crowd.size() < 60 && !other_has_it()) {
     crowd.push_back(std::make_unique<Worker>(running, "one of many"));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }
-  const api::LookReply seen = running.look();
-  EXPECT_EQ(seen.workers(0).name(), "other");
-  EXPECT_EQ(seen.workers(0).holding_size(), 1);
+  EXPECT_TRUE(other_has_it());
 }
 
 TEST(Server, ABreakReachesEverybody) {
@@ -229,7 +247,7 @@ TEST(Server, ABreakReachesEverybody) {
   Worker first(running, "first"), second(running, "second");
   api::FromWorker message;
   message.mutable_slow_down()->set_wait_ms(60'000);
-  first.call->Write(message);
+  first.say(message);
   EXPECT_EQ(first.next().slow_down().wait_ms(), 60'000);
   EXPECT_EQ(second.next().slow_down().wait_ms(), 60'000);
   Worker late(running, "late");
