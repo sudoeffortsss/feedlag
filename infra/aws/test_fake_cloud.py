@@ -40,7 +40,7 @@ from feedlag.core.record import taken_down
 from feedlag.ports import State, Update
 
 ROOT = Path(__file__).parents[2]
-NOW = 1_800_000_000.0
+NOW = 4_000_000_000.0  # in 2096: what stays open in here must never be late by the real clock
 REFUSED = r"not authorized|AccessDenied|Forbidden"
 TRUSTED = "repo:someone@1/feedlag@2:ref:refs/heads/main"
 GIVEN = {
