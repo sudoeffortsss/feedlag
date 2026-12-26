@@ -55,6 +55,8 @@ files = [
   "compare",
   "k8s",
   "monitor",
+  "infra/aws/cost.py",
+  "infra/aws/stand_ins.py",
   "infra/aws/test_fake_cloud.py",
 ]
 mypy_path = "src"
