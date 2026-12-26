@@ -3,9 +3,9 @@
 
 One worker gets the new version first. For ten minutes we watch the alarms, and we check that this
 worker gets work done. Only then do the others follow, one at a time. The poller comes last, because
-the workers must understand whatever a new one puts on the queue. Then we watch five minutes more.
-If there is trouble at any point, everything goes back to the old version. Nobody has to be awake
-for that.
+the workers must understand whatever a new one puts on the queue, and with it the status page and
+the daily check. Then we watch five minutes more. If there is trouble at any point, everything goes
+back to the old version. Nobody has to be awake for that.
 
 This file needs nothing but Python 3.9. It is installed on the machine and is not part of the image
 it replaces: a broken release must not take the way back down with it.
@@ -35,6 +35,8 @@ START_UP = 300.0  # a worker that is not ready by then will not get there
 AT_LEAST = 10  # updates a worker must finish while it is watched, or pages a poller must read
 ASKS = 3  # one lost question means nothing, three in a row do
 
+SINGLES = ("poller", "status")  # there is one of each, so none can go first
+
 T = TypeVar("T")
 
 DONE = "done"
@@ -45,7 +47,7 @@ CLEANED_UP = "cleaned up"  # an earlier roll had died halfway
 
 @dataclass(frozen=True)
 class Pod:
-    program: str  # worker or poller
+    program: str  # worker, or one of the singles
     name: str
     image: str
     ready: bool
@@ -70,8 +72,11 @@ class Look:
         workers = [p for p in self.pods if p.program == "worker"]
         return len(self.up("worker", image)) == len(workers) == self.wanted
 
+    def singles_on(self, image: str) -> bool:
+        return all(len(self.up(program, image)) == 1 for program in SINGLES)
+
     def all_on(self, image: str) -> bool:
-        return self.workers_on(image) and len(self.up("poller", image)) == 1
+        return self.workers_on(image) and self.singles_on(image)
 
 
 class Fleet(Protocol):
@@ -85,7 +90,7 @@ class Fleet(Protocol):
         ...
 
     def bring_along(self, image: str) -> None:
-        """Move the poller and the daily check. There is one of each, so none can go first."""
+        """Move everything that is not a worker."""
         ...
 
     def put_back(self, old: str) -> None:
@@ -217,20 +222,21 @@ def roll(
         patiently("letting them follow", fleet.go_on)
         wait("all workers new", lambda x: x.workers_on(new), START_UP * now.wanted)
 
-        say("the poller follows")
-        patiently("moving the poller", lambda: fleet.bring_along(new))
-        seen = wait("the poller new", lambda x: bool(x.up("poller", new)), START_UP)
+        say("the poller follows, and the rest")
+        patiently("moving the rest", lambda: fleet.bring_along(new))
+        seen = wait("everything new", lambda x: x.singles_on(new), START_UP)
         [poller] = seen.up("poller", new)
-        # Machines come and go, so one worker may be missing. Two at once is no accident.
+        # Machines come and go, so one worker may be missing. Two at once is no accident. The status
+        # page has to be there, because the alarms are made from its numbers.
         enough = now.wanted - 1
         watch(
             poller,
             AFTER,
-            lambda x: len(x.up("worker", new)) >= enough,
-            "two or more workers are not up",
+            lambda x: len(x.up("worker", new)) >= enough and x.singles_on(new),
+            "not everything stayed up",
         )
         patiently("taking the note off", fleet.finish)
-        return DONE, f"{now.wanted} workers and the poller on {new}"
+        return DONE, f"{now.wanted} workers and everything else on {new}"
     except BaseException as why:  # Ctrl-C and a stop signal count too: never leave it half done
         say(f"going back to {old}: {why or type(why).__name__}")
         back(old)
@@ -270,7 +276,8 @@ class Kubernetes:
 
     def look(self) -> Look:
         about = self._get("deployment", "worker")
-        pods = self._get("pods", "--selector", "program in (worker, poller)")["items"]
+        ours = f"program in (worker, {', '.join(SINGLES)})"
+        pods = self._get("pods", "--selector", ours)["items"]
         return Look(
             image=image_in(about["spec"]["template"]["spec"], "worker"),
             came_from=about["metadata"].get("annotations", {}).get(self.NOTE, ""),
@@ -308,7 +315,8 @@ class Kubernetes:
         self._patch("deployment", "worker", {"spec": USUAL})
 
     def bring_along(self, image: str) -> None:
-        self._patch("deployment", "poller", {"spec": with_image("poller", image)})
+        for program in SINGLES:
+            self._patch("deployment", program, {"spec": with_image(program, image)})
         check = {"jobTemplate": {"spec": with_image("check", image)}}
         self._patch("cronjob", "check", {"spec": check})
 

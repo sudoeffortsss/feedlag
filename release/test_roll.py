@@ -72,6 +72,7 @@ def usual(image: str) -> dict[str, Any]:
             },
         },
         "deployment/poller": {"spec": {"replicas": 1, **pods("poller")}},
+        "deployment/status": {"spec": {"replicas": 1, **pods("status")}},
         "cronjob/check": {"spec": {"jobTemplate": {"spec": pods("check")}}},
     }
 
@@ -102,10 +103,11 @@ def strategic_patch(about: Any, change: dict[str, Any]) -> None:
 
 @dataclass
 class Cluster:
-    """Three workers, a poller, and Kubernetes replacing them after the rules in its own source.
+    """Three workers, one of everything else, and Kubernetes replacing them.
 
-    pkg/controller/deployment: rolling.go and sync.go with maxSurge 0 and maxUnavailable 1 for the
-    workers, recreate.go for the poller.
+    The rules are the ones in its own source, pkg/controller/deployment: rolling.go and sync.go with
+    maxSurge 0 and maxUnavailable 1 for the workers, recreate.go for the poller. The status page has
+    different settings, but here it is enough to treat it like the poller.
     """
 
     clock: Clock
@@ -124,7 +126,7 @@ class Cluster:
     def __post_init__(self) -> None:
         self.about = usual(OLD)
         self.pods = [Pod("worker", f"worker-{n}", OLD, -1000.0) for n in "abc"]
-        self.pods.append(Pod("poller", "poller-a", OLD, -1000.0))
+        self.pods += [Pod(program, f"{program}-a", OLD, -1000.0) for program in r.SINGLES]
         self.fine_for: dict[str, float] = {}  # by version: how long until a ready pod counts
         self._names = iter(range(1000))
         self.clock.on_tick = self.tick
@@ -165,7 +167,7 @@ class Cluster:
         assert args[args.index("--namespace") + 1] == "feedlag"
         match args[:3]:
             case ["get", "pods", _]:
-                assert args[args.index("--selector") + 1] == "program in (worker, poller)"
+                assert args[args.index("--selector") + 1] == "program in (worker, poller, status)"
                 return json.dumps({"items": [self._pod(p) for p in self.pods]})
             case ["get", kind, name]:
                 return json.dumps(self.about[f"{kind}/{name}"])
@@ -218,7 +220,7 @@ class Cluster:
 
     def running(self, *programs: str) -> list[Pod]:
         here = [p for p in self.pods if not p.pushed_off and p.told_to_go is None]
-        return [p for p in here if p.program in (programs or ("worker", "poller"))]
+        return [p for p in here if p.program in (programs or ("worker", *r.SINGLES))]
 
     def start(self, program: str, image: str) -> None:
         name = f"{program}-{next(self._names)}"
@@ -231,37 +233,43 @@ class Cluster:
     def tick(self) -> None:
         now = self.clock.time
         for pod in self.pods[:]:
-            finishing = 20  # one that was told to go ends what it is doing first
-            if pod.told_to_go is not None and pod.told_to_go + finishing <= now < pod.machine_gone:
-                self.pods.remove(pod)
-        for pod in self.running():
+            if pod.told_to_go is not None:
+                finishing = 20  # one that was told to go ends what it is doing first
+                if pod.told_to_go + finishing <= now < pod.machine_gone:
+                    self.pods.remove(pod)
+                continue
             after = self.crashes_after.get((pod.program, pod.image))
-            if after is not None and now - pod.born > after:
+            if after is not None and now - pod.born > after and not pod.pushed_off:
                 pod.born, pod.restarts = now, pod.restarts + 1
             if now >= pod.machine_gone + 300:  # Kubernetes waits this long for a silent machine
                 pod.told_to_go = now
                 self.start(pod.program, pod.image)
+        self.replace_workers(now)
+        for program in r.SINGLES:
+            self.replace_single(program, now)
 
+    def replace_workers(self, now: float) -> None:
         # Only the current version hears of a new waiting time. Older ones keep what they had.
         current = self.image("worker")
         self.fine_for[current] = self.about["deployment/worker"]["spec"]["minReadySeconds"]
-        ours = [p for p in self.running("worker") if p.image == current]
-        others = [p for p in self.running("worker") if p.image != current]
-        if len(ours) + len(others) < 3:
+        workers = self.running("worker")
+        ours = [p for p in workers if p.image == current]
+        others = [p for p in workers if p.image != current]
+        self.most_new = max(self.most_new, len(ours if current == NEW else others))
+        self.most_missing = max(self.most_missing, 3 - sum(self.ready(p) for p in workers))
+        if len(workers) < 3:
             self.start("worker", current)
         elif others and all(self.counts(p) for p in ours):
             min(others, key=self.counts).told_to_go = now  # one that does not count goes first
 
-        # There are never two pollers: the next one waits until the last one is really gone.
-        for pod in self.running("poller"):
-            if pod.image != self.image("poller"):
+    def replace_single(self, program: str, now: float) -> None:
+        """There are never two pollers. The next one waits until the last one is really gone."""
+        here = [p for p in self.pods if p.program == program and now < p.machine_gone + 300]
+        if not here:
+            self.start(program, self.image(program))
+        for pod in here:
+            if pod.image != self.image(program) and pod.told_to_go is None:
                 pod.told_to_go = now
-        if not [p for p in self.pods if p.program == "poller" and now < p.machine_gone + 300]:
-            self.start("poller", self.image("poller"))
-
-        workers = self.running("worker")
-        self.most_new = max(self.most_new, sum(p.image == NEW for p in workers))
-        self.most_missing = max(self.most_missing, 3 - sum(self.ready(p) for p in workers))
 
 
 @dataclass
@@ -309,7 +317,7 @@ def go(
 
 
 def test_a_good_version_ends_up_everywhere(cluster: Cluster) -> None:
-    assert go(cluster) == (r.DONE, f"3 workers and the poller on {NEW}")
+    assert go(cluster) == (r.DONE, f"3 workers and everything else on {NEW}")
     assert cluster.everything_on(NEW)
     assert cluster.most_missing == 1  # never two workers down at the same time
 
@@ -346,7 +354,7 @@ def test_an_alarm_at_any_point_takes_everyone_back(cluster: Cluster, ring: float
     assert cluster.everything_on(OLD)
 
 
-@pytest.mark.parametrize(("program", "most_new"), [("worker", 1), ("poller", 3)])
+@pytest.mark.parametrize(("program", "most_new"), [("worker", 1), ("poller", 3), ("status", 3)])
 def test_a_version_that_does_not_start_goes_back(
     cluster: Cluster, program: str, most_new: int
 ) -> None:
@@ -359,7 +367,7 @@ def test_a_version_that_does_not_start_goes_back(
 
 
 @pytest.mark.parametrize("boot", [0, 40])
-@pytest.mark.parametrize("program", ["worker", "poller"])
+@pytest.mark.parametrize("program", ["worker", "poller", "status"])
 def test_a_program_that_falls_over_takes_everyone_back(
     cluster: Cluster, program: str, boot: float
 ) -> None:
@@ -403,6 +411,17 @@ def test_one_machine_may_go_at_the_end_but_not_two(
     assert cluster.everything_on(NEW if ends == r.DONE else OLD)
 
 
+def test_the_status_page_has_to_stay_because_the_alarms_need_it(cluster: Cluster) -> None:
+    def take_away() -> None:
+        [page] = cluster.running("status")
+        page.machine_gone = cluster.clock.time
+
+    end, why = go(cluster, on={"300 seconds": take_away})
+    assert end == r.WENT_BACK
+    assert "not everything stayed up" in why
+    assert cluster.everything_on(OLD)
+
+
 @pytest.mark.parametrize("how", ["pushed off", "machine gone"])
 def test_a_worker_lost_last_week_does_not_block_a_release(cluster: Cluster, how: str) -> None:
     """Its replacement has long been running, but Kubernetes keeps the lost one on the list."""
@@ -411,7 +430,7 @@ def test_a_worker_lost_last_week_does_not_block_a_release(cluster: Cluster, how:
     else:
         cluster.pods[0].machine_gone = 0
     cluster.clock.sleep(400)
-    assert len(cluster.pods) == 5
+    assert len(cluster.pods) == 6
     assert go(cluster)[0] == r.DONE
 
 
@@ -472,7 +491,7 @@ def test_if_someone_else_changed_the_version_we_leave_it_alone(cluster: Cluster)
     assert cluster.about == usual("feedlag:hand-made")
 
 
-@pytest.mark.parametrize("program", ["worker", "poller"])
+@pytest.mark.parametrize("program", ["worker", "poller", "status"])
 def test_when_the_old_version_does_not_come_up_either_a_person_is_called(
     cluster: Cluster, program: str
 ) -> None:
@@ -532,11 +551,12 @@ def comes_back_right(call: int, after: bool, wait: float, ring: float) -> None:
 def test_killed_at_every_single_step(after: bool, ring: float) -> None:
     """Not a sample. A roll takes a known number of commands, and we die at each of them.
 
-    Once in a roll that ends well, and in two that are on their way back.
+    Once from the start of a roll that ends well, and twice from the moment one turns back.
     """
-    whole = Cluster(Clock())
-    go(whole, Bell(whole, rings_at=ring, only_if_new_is_out=True))
-    for call in range(1, whole.calls + 1):
+    whole, turned_back = Cluster(Clock()), [0]
+    bell = Bell(whole, rings_at=ring, only_if_new_is_out=True)
+    go(whole, bell, on={"going back": lambda: turned_back.append(whole.calls)})
+    for call in range(turned_back[-1] + 1, whole.calls + 1):
         comes_back_right(call, after, wait=0, ring=ring)
         comes_back_right(call, after, wait=700, ring=ring)
 
