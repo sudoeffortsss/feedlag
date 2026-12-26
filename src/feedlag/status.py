@@ -159,6 +159,7 @@ class Page:
 
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            timeout = 30  # a visitor who says nothing gives the thread back
 
             def do_GET(self) -> None:
                 try:
