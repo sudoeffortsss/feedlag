@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -111,14 +112,24 @@ def test_nothing_runs_as_root_or_can_become_root() -> None:
 
 # put.sh, with a made-up kubectl that writes down what it was given
 
+KUBECTL = """#!{python}
+import sys
+args = sys.argv[1:]
+if "get" in args:
+    print({running!r})
+elif "create" in args:  # the config map with the alarms, made from a file that has to be there
+    [file] = [a.removeprefix("--from-file=") for a in args if a.startswith("--from-file=")]
+    open(file).close()
+    print("---")
+elif args[-1] == "-":
+    open({log!r}, "a").write(sys.stdin.read())
+"""
+
 
 def put(tmp_path: Path, running: str, *args: str) -> tuple[int, str]:
     log, kubectl = tmp_path / "log", tmp_path / "kubectl"
     log.touch()
-    kubectl.write_text(
-        f'#!/bin/bash\ncase "$*" in *"get deployment"*) echo "{running}";;\n'
-        f'*create*) echo "---";;\n*"--filename -") cat >> {log};; *) echo "$*" >> {log};; esac\n'
-    )
+    kubectl.write_text(KUBECTL.format(python=sys.executable, running=running, log=str(log)))
     kubectl.chmod(0o755)
     env = {**os.environ, "KUBECTL": str(kubectl)}
     done = subprocess.run([HERE / "put.sh", *args], env=env, capture_output=True, text=True)

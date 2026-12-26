@@ -1,5 +1,6 @@
-# The page that shows how it is going, and the numbers the alarms are made of. If it is down, nothing
-# else is affected: it only reads the ledger.
+# The page that shows how it is going, and the numbers the alarms are made of. The work goes on
+# without it, but nobody would hear about trouble. So there is an alarm for that as well. One copy,
+# because it writes down one dot a minute for the graphs.
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -8,6 +9,8 @@ metadata:
   namespace: feedlag
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels: {program: status}
   template:
@@ -38,6 +41,7 @@ spec:
             - secretRef: {name: feedlag}
           env:
             - {name: FEEDLAG_STATUS_PORT, value: "8080"}
+            - {name: FEEDLAG_STATUS_HOST, value: 0.0.0.0} # on its own it only answers this machine
           ports:
             - {name: http, containerPort: 8080}
           readinessProbe:

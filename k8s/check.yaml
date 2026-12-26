@@ -1,5 +1,6 @@
-# Once a day: ask npm again and compare everything of the last 26 hours. It fails if one update is
-# missing. No second attempt, because a failure here is something a person has to see.
+# Once a day: ask npm again and compare everything of the last 26 hours. An update we never heard of
+# is put on the queue there and then, and the job still fails: it was lost until this moment. No
+# second attempt, because that one would find nothing wrong and hide it.
 ---
 apiVersion: batch/v1
 kind: CronJob

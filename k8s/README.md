@@ -8,8 +8,8 @@ spare ones that AWS may take back at any moment, so this happens.
 |---|---|---|
 | `poller.yaml` | one poller | `Recreate`: the old one is gone before the new one starts, so there are never two |
 | `worker.yaml` | three workers | a Deployment, because a StatefulSet does not replace a pod whose machine has vanished |
-| `check.yaml` | once a day, both books against npm | no second attempt: a failure is something a person has to see |
-| `status.yaml` | the page that shows how it is going | it only reads, so nothing depends on it |
+| `check.yaml` | once a day, both books against npm | no second attempt: it would find the repaired state and hide the failure |
+| `status.yaml` | the page that shows how it is going, and the numbers for the alarms | the work goes on without it, so its absence is an alarm of its own |
 | `prometheus.yaml` | the numbers and the alarms | it asks Kubernetes which pods exist, so a replaced worker needs no new settings |
 | `put.sh` | puts all of it on a cluster | never changes which version runs; `release/roll.py` does that for all programs together, one worker first |
 
@@ -36,4 +36,6 @@ settings are ones the programs read, all programs together stay under npm's five
 month, a worker can finish what it is doing before AWS takes its machine away, and nothing runs as
 root. `put.sh` is tested with a stand-in for `kubectl`.
 
-They have not run on a real cluster yet.
+Kubernetes 1.37.4 itself has taken all of these files, started the pods and rolled versions out and
+back. That was with [kwok](https://kwok.sigs.k8s.io), where the control plane is real and the machines
+are not. So the files are right, and no program of ours has run on a cluster yet.
