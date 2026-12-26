@@ -1,5 +1,5 @@
-# Put a new version out. It is started by hand and does three things: run every check again, build
-# the image, and ask the main machine to move to it. The machine does the rest, one worker at a time,
+# Put a new version out. It is started by hand and does three things: run the checks again, build the
+# image, and ask the main machine to move to it. The machine does the rest, one worker at a time,
 # and goes back by itself if anything looks wrong. See release/roll.py.
 name: release
 

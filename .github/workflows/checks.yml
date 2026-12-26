@@ -6,7 +6,7 @@ on:
   push:
     branches: [main]
   pull_request:
-  workflow_call: # a release runs all of them again, see release.yml
+  workflow_call: # a release runs them again, see release.yml
 
 permissions:
   contents: read
@@ -52,13 +52,18 @@ jobs:
           ! grep " skipped" tests.txt
       - run: make replay
 
+  # The scheduler in C++ is not in the image, so a release does not wait for it.
   scheduler:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         kind: [plain, address, undefined, thread]
+    env: # the compiler it is written with, and the C++ library that comes with this Ubuntu
+      CXX: clang++-18
+      CXXFLAGS: --gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/13
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,8 +73,8 @@ jobs:
           python-version: "3.13"
       - run: >-
           sudo apt-get update && sudo apt-get install --yes --no-install-recommends
-          cmake ninja-build g++ pkg-config zlib1g-dev libabsl-dev libgrpc++-dev libprotobuf-dev
-          protobuf-compiler protobuf-compiler-grpc
+          cmake ninja-build clang-18 libclang-rt-18-dev libstdc++-13-dev pkg-config zlib1g-dev
+          libabsl-dev libgrpc++-dev libprotobuf-dev protobuf-compiler protobuf-compiler-grpc
       - run: make env
       - run: make scheduler KINDS=${{ matrix.kind }}
 
