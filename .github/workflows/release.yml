@@ -73,8 +73,10 @@ jobs:
         run: |
           say=$(jq --null-input --arg image "$IMAGE" --arg despite "$DESPITE" \
             '{image: [$image]} + if $despite == "" then {} else {despite: [$despite]} end')
-          echo "command=$(aws ssm send-command --document-name feedlag-roll --instance-ids "$MACHINE" \
-            --parameters "$say" --query Command.CommandId --output text)" >> "$GITHUB_OUTPUT"
+          # On a line of its own, or this step would be green although AWS had refused.
+          command=$(aws ssm send-command --document-name feedlag-roll --instance-ids "$MACHINE" \
+            --parameters "$say" --query Command.CommandId --output text)
+          echo "command=$command" >> "$GITHUB_OUTPUT"
       - name: Wait until it is over, and show what it said
         env:
           COMMAND: ${{ steps.ask.outputs.command }}

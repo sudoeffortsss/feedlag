@@ -633,21 +633,38 @@ def test_killed_while_an_alarm_is_ringing(call: int, after: bool, wait: float, r
 # What GitHub sends to the machine
 
 
-@pytest.mark.skipif(shutil.which("jq") is None, reason="GitHub's machines have jq")
-@pytest.mark.parametrize("despite", ["", "WorkersFail UpdatesOverdue"])
-def test_alarms_are_only_mentioned_if_somebody_named_them(despite: str) -> None:
-    """The step itself, up to where it would call AWS."""
+def ask(folder: Path, *, despite: str = "", refuses: bool = False) -> tuple[bool, str, list[str]]:
+    """The step that asks, as it is, with an `aws` of ours. Did it go well, what did it write down,
+    and what did it say to AWS?
+    """
     steps = yaml.safe_load(RELEASE.read_text())["jobs"]["roll"]["steps"]
-    [ask] = [step["run"] for step in steps if step.get("id") == "ask"]
-    begin, end = ask.index("say=$("), ask.index("echo ")
-    done = subprocess.run(
-        ["bash", "-euc", ask[begin:end] + 'echo "$say"'],
-        env={"PATH": os.environ["PATH"], "IMAGE": NEW, "DESPITE": despite},
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert json.loads(done.stdout) == {"image": [NEW]} | ({"despite": [despite]} if despite else {})
+    [script] = [step["run"] for step in steps if step.get("id") == "ask"]
+    answer = "echo 'no such machine' >&2; exit 254" if refuses else "echo command-1"
+    (folder / "aws").write_text(f"""#!/bin/bash\nprintf '%s\\0' "$@" > {folder}/said\n{answer}\n""")
+    (folder / "aws").chmod(0o755)
+    (folder / "output").touch()
+    env = {"PATH": f"{folder}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(folder / "output")}
+    env |= {"IMAGE": NEW, "MACHINE": "i-1", "DESPITE": despite}
+    done = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True)
+    said = (folder / "said").read_text().split("\0")
+    return done.returncode == 0, (folder / "output").read_text(), said
+
+
+needs_jq = pytest.mark.skipif(shutil.which("jq") is None, reason="GitHub's machines have jq")
+
+
+@needs_jq
+@pytest.mark.parametrize("despite", ["", "WorkersFail UpdatesOverdue"])
+def test_alarms_are_only_mentioned_if_somebody_named_them(tmp_path: Path, despite: str) -> None:
+    fine, noted, said = ask(tmp_path, despite=despite)
+    assert (fine, noted) == (True, "command=command-1\n")
+    sent = json.loads(said[said.index("--parameters") + 1])
+    assert sent == {"image": [NEW]} | ({"despite": [despite]} if despite else {})
+
+
+@needs_jq
+def test_a_refusal_ends_the_release_right_there(tmp_path: Path) -> None:
+    assert ask(tmp_path, refuses=True)[:2] == (False, "")
 
 
 # Prometheus
