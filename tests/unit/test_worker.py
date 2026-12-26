@@ -3,6 +3,7 @@
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from typing import Any
 
 import pytest
@@ -275,17 +276,18 @@ class DownRecords(MemoryRecords):
 
 
 def test_two_days_without_our_database_need_no_person(npm: FakeNpm, clock: JumpClock) -> None:
-    """Nobody dies of it, and it says nothing about this one update."""
+    """Nobody dies of it, and it says nothing about this one update. A new worker each time, so
+    none of them may think that things went well before it came.
+    """
     records = DownRecords()
     box = OneBox(npm, clock, People(b"a test key, sixteen or more"), records=records)
     update = Update("old-news", 1, 1_003, False, START)
     box.queue.put([update], 0)
-    worker = box.worker()
     while clock.time < START + 2 * DAY:
         clock.time = max(clock.time, box.queue.next_at() or 0)
         [job] = box.queue.take(1)
         with pytest.raises(ConnectionError):
-            worker.handle(job)
+            box.worker().handle(job)
     records.down = False
     box.run(0)
     entry = line(box, "old-news", 1)
@@ -387,6 +389,37 @@ def test_two_days_without_npm_need_no_person(box: OneBox, npm: FakeNpm) -> None:
     for n in range(20):
         npm.change(pad(5) | {"_id": f"p{n}", "name": f"p{n}"}, START + 60 + n)
     box.run(START + 300)
+    assert {e.state for e in box.ledger.everything()} == {State.RECORDED}
+
+
+class HalfBack(MemoryRecords):
+    """Refuses everything for 26 hours, and every other write for ten minutes after that."""
+
+    asked = 0
+
+    def __init__(self, clock: JumpClock) -> None:
+        super().__init__()
+        self.clock = clock
+
+    def save(self, record: Record, expected_rev: int | None) -> bool:
+        self.asked += 1
+        away = self.clock.now() - START - 26 * 3_600
+        if away < 0 or (away < 600 and self.asked % 2):
+            raise ConnectionError("no database")
+        return super().save(record, expected_rev)
+
+
+def test_a_database_that_comes_back_slowly_needs_no_person(npm: FakeNpm, clock: JumpClock) -> None:
+    """The first one that gets through must not be held against all the others."""
+    box = OneBox(npm, clock, People(b"a test key, sixteen or more"), records=HalfBack(clock))
+    updates = [npm.change(pad(5) | {"_id": f"p{n}", "name": f"p{n}"}, START) for n in range(20)]
+    box.queue.put(updates, 0)
+    worker = box.worker()
+    while (at := box.queue.next_at()) is not None:
+        clock.time = max(clock.time, at)
+        for job in box.queue.take(20):
+            with suppress(ConnectionError):
+                worker.handle(job)
     assert {e.state for e in box.ledger.everything()} == {State.RECORDED}
 
 

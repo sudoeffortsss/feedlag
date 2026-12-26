@@ -53,7 +53,8 @@ class Worker:
         self.records, self.raw, self.people, self.clock = records, raw, people, clock
         self.watching_since, self.name, self._shorten = int(watching_since), name, shorten
         self._one_big = threading.Lock()
-        self._through_at = -math.inf  # when we last got one from npm all the way into the records
+        # When we last got one from npm all the way into the records, and since when that works.
+        self._started, self._through_at, self._well_since = clock.now(), -math.inf, -math.inf
 
     def handle(self, job: Job) -> State:
         """Returns where the update stands now. OPEN means it will be looked at again later."""
@@ -94,7 +95,7 @@ class Worker:
             return self._again(job, entry, answer)
         self.raw.keep_record(update, fresh)
         rev = self._save(fresh)
-        self._through_at = self.clock.now()
+        self._got_through()
         return self._settle(job, State.GONE if answer.kind is Kind.GONE else State.RECORDED, rev)
 
     def _ask(self, update: Update) -> tuple[Answer, Record | None]:
@@ -169,11 +170,18 @@ class Worker:
         self.queue.later(job, wait)
         return State.OPEN
 
+    def _got_through(self) -> None:
+        now = self.clock.now()
+        if now - max(self._through_at, self._started) >= self._shorten(waits.OUTAGE):
+            self._well_since = now
+        self._through_at = now
+
     def _too_long(self, entry: Entry, now: float) -> bool:
         """A whole day of trying, while others got through. If nobody did, npm or our database is
-        down, and that says nothing about this update. So it is not given up.
+        down, and that says nothing about this update. After an outage the day starts over, because
+        what has just come back still fails now and then.
         """
-        since = entry.trying_since(now)
+        since = max(entry.trying_since(now), self._well_since)
         return now - since >= self._shorten(waits.GIVE_UP_AFTER) and self._through_at > since
 
 
