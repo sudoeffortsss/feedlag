@@ -42,12 +42,12 @@ from feedlag.ports import State, Update
 ROOT = Path(__file__).parents[2]
 NOW = 1_800_000_000.0
 REFUSED = r"not authorized|AccessDenied|Forbidden"
-WORKFLOW = "repo:someone@1/feedlag@2:environment:production"
+TRUSTED = "repo:someone@1/feedlag@2:ref:refs/heads/main"
 GIVEN = {
     "account_id": "123456789012",
     "alert_email": "someone@example.com",
     "image": "ghcr.io/someone/feedlag@sha256:" + "0123456789" * 6 + "0123",
-    "github_subject": WORKFLOW,
+    "github_subject": TRUSTED,
 }
 
 
@@ -291,13 +291,13 @@ def test_the_packed_look_has_all_it_needs(cloud: Cloud) -> None:
     subprocess.run([sys.executable, "-I", "-c", code], cwd=cloud.folder / "infra/aws", check=True)
 
 
-def test_only_the_named_workflow_can_borrow_the_release_role(cloud: Cloud) -> None:
+def test_only_what_runs_on_main_can_borrow_the_release_role(cloud: Cloud) -> None:
     said = cloud.client("iam").get_role(RoleName="feedlag-release")["Role"]
     [rule] = said["AssumeRolePolicyDocument"]["Statement"]
     assert rule["Condition"] == {
         "StringEquals": {
             "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-            "token.actions.githubusercontent.com:sub": WORKFLOW,
+            "token.actions.githubusercontent.com:sub": TRUSTED,
         }
     }
 

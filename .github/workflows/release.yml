@@ -51,7 +51,6 @@ jobs:
     if: vars.RELEASE_ROLE != '' # until infra/aws has been built there is nothing to put it on
     runs-on: ubuntu-24.04
     timeout-minutes: 75
-    environment: production
     permissions:
       id-token: write # this job alone can borrow the AWS role
     env:

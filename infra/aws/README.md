@@ -7,7 +7,7 @@ One command builds it, one takes it down again.
 | one `t4g.small`, always on | runs the cluster (k3s) and Prometheus |
 | two `t4g.small` spare machines | run the workers. They are cheap because AWS may take them back at any time. The group then starts another one, and it joins by itself |
 | a queue, a table, a bucket | the work to do, the ledger, and every raw line from npm. None of them is on a machine, so losing a machine loses no update |
-| a role for one GitHub workflow | it can put out one version and send no other command |
+| a role for GitHub | what runs on `main` can put out one version with it, and send no other command |
 | a budget | a mail when a month has cost more than you wanted |
 | a small function | looks at all this from outside every ten minutes, and mails when something stands still |
 
@@ -94,18 +94,18 @@ Then it is at http://localhost:8080.
 
 ## Release from GitHub
 
-AWS has to know exactly which workflow it may trust. In repositories made after July 15, 2026 that
-name has two numbers in it. This prints it, ready for the settings:
+AWS has to know exactly whom it may trust: whatever runs on `main` in this one repository. Another
+branch or a pull request gets nothing. Repositories made after July 15, 2026 have two numbers in their
+name. This prints it, ready for the settings:
 
 ```sh
 gh api repos/you/feedlag --jq '"github_subject = \"repo:" + .owner.login + "@" + (.owner.id | tostring)
-  + "/" + .name + "@" + (.id | tostring) + ":environment:production\""' >> ~/.feedlag-aws/feedlag.tfvars
+  + "/" + .name + "@" + (.id | tostring) + ":ref:refs/heads/main\""' >> ~/.feedlag-aws/feedlag.tfvars
 ```
 
 Apply again, and tell GitHub where to go:
 
 ```sh
-gh api --method PUT repos/you/feedlag/environments/production
 gh variable set RELEASE_ROLE --body "$(tofu output -raw release_role)"
 gh variable set MAIN_MACHINE --body "$(tofu output -raw main_machine)"
 ```

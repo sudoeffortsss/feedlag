@@ -73,19 +73,19 @@ run "free_credits_do_not_keep_the_budget_silent" {
   }
 }
 
-run "nobody_releases_from_github_until_a_workflow_is_named" {
+run "nobody_releases_from_github_until_somebody_is_named" {
   command = plan
 
   assert {
     condition     = length(aws_iam_role.release) == 0
-    error_message = "Without a named workflow there must be no role to borrow."
+    error_message = "With nobody named there must be no role to borrow."
   }
 }
 
 run "a_wildcard_is_not_a_name" {
   command = plan
   variables {
-    github_subject = "repo:someone@1/*:environment:production"
+    github_subject = "repo:someone@1/*:ref:refs/heads/main"
   }
   expect_failures = [var.github_subject]
 }

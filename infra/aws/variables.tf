@@ -25,16 +25,16 @@ variable "image" {
 
 variable "github_subject" {
   description = <<-EOT
-    The one GitHub workflow that may release, exactly as GitHub writes it, for example
-    repo:owner@123/feedlag@456:environment:production. Repositories made after July 2026 have the
-    two numbers in it. Left empty, nobody can release from GitHub.
+    Who on GitHub may release, exactly as GitHub writes it: whatever runs on one branch of one
+    repository, for example repo:owner@123/feedlag@456:ref:refs/heads/main. Repositories made after
+    July 15, 2026 have the two numbers in it. Left empty, nobody can release from GitHub.
   EOT
   type        = string
   default     = ""
 
   validation {
-    condition     = var.github_subject == "" || can(regex("^repo:[^*?]+:environment:[^*?]+$", var.github_subject))
-    error_message = "Name one repository and one environment, without wildcards."
+    condition     = var.github_subject == "" || can(regex("^repo:[^*?]+:ref:refs/heads/[^*?]+$", var.github_subject))
+    error_message = "Name one repository and one branch, without wildcards."
   }
 }
 
