@@ -50,9 +50,9 @@ replay:
 # Form and plan, without an account. Then all of it is built for real, on a stand-in for AWS.
 infra: export TF_DATA_DIR := $(CACHE)/tofu/aws
 infra:
+	@mkdir -p $(TF_PLUGIN_CACHE_DIR)
 	tofu fmt -check -recursive infra
 	PYTHON="$(abspath $(PY))" infra/aws/pack-outside.sh
-	@mkdir -p $(TF_PLUGIN_CACHE_DIR)
 	tofu -chdir=infra/aws init -backend=false -input=false -no-color >/dev/null
 	tofu -chdir=infra/aws validate -no-color
 	tofu -chdir=infra/aws test -no-color
