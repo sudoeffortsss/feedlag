@@ -219,14 +219,18 @@ and the ledger says that all is well.
 `make infra` builds all of this on a stand-in for AWS, runs the pipeline's own code against it with
 a worker's role, checks that this role can do nothing more, and takes it down again. It does the
 same with the small function. The stand-in starts no machines and rings no alarms. So the start
-scripts have been checked for mistakes, but they have never run. The alarms listen to the right
-numbers, but no mail has ever come. And none of this has been on a real account yet.
+scripts have never run from beginning to end. Their middle part, which waits for the rights and
+fetches the keys, does run in the tests, against a made-up `aws` command. The rest has only been
+checked for mistakes. The alarms listen to the right numbers, but no mail has ever come. And none of
+this has been on a real account yet.
 
 ## Good to know
 
 - MongoDB's free size holds 512 MB, counted without compression and with the indexes. The 8,605 records
   of the first hours on the real feed took 16 KB each on average, and a few took more than a megabyte.
-  So it is full after about thirteen hours. Nothing is lost then, but nothing gets finished either.
+  So about 33,000 fit. At the pace of that night it is full after some fifteen hours, and on a working
+  day, when twice as many updates come in, after about eight. Nothing is lost then, but nothing gets
+  finished either.
 - At the very first start the worker machines have not joined yet, so the workers may all start on the
   main machine, and Kubernetes never moves them. Once all machines are there,
   `sudo /usr/local/bin/kubectl -n feedlag delete pod -l program=worker` makes them start again and

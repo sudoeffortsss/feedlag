@@ -56,7 +56,7 @@ data "aws_iam_policy_document" "github" {
       variable = "token.actions.githubusercontent.com:aud"
       values   = ["sts.amazonaws.com"]
     }
-    # Equals, not "looks like". Leave this out and anyone's repository could release here.
+    # Equals, not "looks like". Written too wide, it would let other people's repositories in.
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
