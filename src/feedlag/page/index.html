@@ -33,6 +33,7 @@ svg { display: block; width: 100%; height: 170px; overflow: visible }
 .bars { display: grid; grid-template-columns: minmax(0, max-content) 1fr max-content; gap: 8px 12px; align-items: center; margin-top: 10px }
 .bars i { display: block; height: 12px; background: var(--blue); border-radius: 0 4px 4px 0; min-width: 2px }
 .scroll { overflow-x: auto; margin-top: 8px }
+time { white-space: nowrap }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums }
 th { text-align: left; font-weight: 500; font-size: 13px }
 th, td { padding: 6px 14px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top }
@@ -113,7 +114,8 @@ const lasted = s => {
 // The page is in English, so the dates are too. The hours are those of whoever is looking.
 const clock = t => new Date(t * 1000).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 const day = t => new Date(t * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-const when = t => el('time', `${day(t)}, ${clock(t)}`, { title: new Date(t * 1000).toISOString() })
+const full = t => el('time', `${day(t)}, ${clock(t)}`, { title: new Date(t * 1000).toISOString() })
+const when = t => day(t) === day(Date.now() / 1000) ? Object.assign(full(t), { textContent: clock(t) }) : full(t)
 
 const CHANGES = {
   woke_up: 'published again after a year or more of silence',
@@ -213,7 +215,7 @@ function show(s) {
   $('open').textContent = count(s.open)
   $('open-of').textContent = !s.open ? 'nothing is waiting' : `the oldest for ${lasted(s.oldest)}; ${s.overdue > 5 ? `one is overdue by ${lasted(s.overdue)}` : 'none is overdue'}`
   $('seen').textContent = count(s.seen)
-  $('seen-of').replaceChildren(...(s.watching_since ? ['since ', when(s.watching_since)] : []))
+  $('seen-of').replaceChildren(...(s.watching_since ? ['since ', full(s.watching_since)] : []))
   $('asked').textContent = count(s.npm_requests)
   $('asked-of').textContent = `in 30 days; npm draws the line at ${count(s.npm_limit)}`
   $('asked-meter').style.width = `${Math.min(100, s.npm_requests / s.npm_limit * 100)}%`
