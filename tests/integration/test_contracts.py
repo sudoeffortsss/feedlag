@@ -362,7 +362,7 @@ def test_a_new_folder_opened_by_many_at_the_same_moment(tmp_path: Path) -> None:
     """All programs start at once, and none of the files is there yet."""
     for n in range(10):
         with ThreadPoolExecutor(8) as pool:
-            ledgers = list(pool.map(lambda _: DiskLedger(tmp_path / str(n)), range(8)))
+            ledgers = list(pool.map(DiskLedger, [tmp_path / str(n)] * 8))
         assert ledgers[0].announce(up(), NOW)
         assert ledgers[7].find("left-pad", 5) is not None
 
