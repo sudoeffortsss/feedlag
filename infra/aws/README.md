@@ -209,10 +209,19 @@ python -m infra.aws.cost release/tapes/2026-12-26-one-hour.jsonl.gz
 
 plays an hour of real traffic through all the programs, on a stand-in for AWS, and counts every
 request. A million updates come to $10.70. Of that, $5.14 is one habit: a worker writes one file to S3
-for each update, and S3 charges for every file, however small. With ten records in a file it would be
-about $0.90. That is not done yet. The order would have to stay as it is now: first the file, then the
-ledger, then the message off the queue. The other way round, a crash in between loses a raw record,
-and the ledger says that all is well.
+for each update, and S3 charges for every file, however small.
+
+Files that several records share were tried and left out again. Records waited up to five seconds for
+each other, and nobody went on before the file was there. Three workers that each ask npm once a
+second got 3.3 records into a file, and never more than six. For a million updates S3 went from $5.15
+to $1.82, and an update took three seconds longer. But Amazon Data Firehose does that job for less. It
+takes $0.029 for a gigabyte and counts at least 5 KB for each record. At the sizes of the first night
+that is about $0.21, where files of our own cost $4.75 and shared ones $1.43. This last part is worked
+out from the price list and not tried.
+
+Whatever writes them, the order has to stay: first the copy, then the ledger, then the message off the
+queue. The other way round, a crash in between loses a copy, and the ledger says that all is well.
+`python -m drills kill-worker --hasty` shows it.
 
 ## What has been tried, and what has not
 
