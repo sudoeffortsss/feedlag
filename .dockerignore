@@ -1,0 +1,7 @@
+# Nothing goes into an image unless it is named here.
+*
+!src/feedlag
+!release
+!tools
+!compare
+**/__pycache__

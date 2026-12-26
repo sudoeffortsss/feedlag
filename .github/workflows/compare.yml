@@ -1,0 +1,29 @@
+# Build the image with the measuring job, for the kind of processor Google and Azure have. Started
+# by hand. The last step prints the name to give to infra/google and infra/azure.
+name: compare
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make image TARGET=compare IMAGE=feedlag-compare
+      - name: Push exactly what was just tried
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          name="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/feedlag-compare:$GITHUB_SHA"
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker tag feedlag-compare "$name"
+          docker push --quiet "$name"
+          docker inspect --format '{{index .RepoDigests 0}}' "$name" | tee -a "$GITHUB_STEP_SUMMARY"
