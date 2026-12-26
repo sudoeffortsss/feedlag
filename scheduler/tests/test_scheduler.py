@@ -159,8 +159,7 @@ def test_a_frozen_worker_loses_its_job_and_its_answer_comes_too_late(
         [job] = queue.take(1)
         assert job.update == up()
         frozen.thaw()
-        eventually(lambda: "finished" in log.read_text())
-        time.sleep(0.5)
+        eventually(lambda: "came too late with" in log.read_text())
         [mine] = [w for w in queue.look().workers if w.name == "other"]
         assert [held.ticket for held in mine.holding] == [int(job.receipt)], "still ours"
         queue.done(job)
