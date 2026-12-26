@@ -41,6 +41,7 @@ jobs:
           secret people-key "$(openssl rand -hex 32)"
           secret image-token "$TOKEN"
       - name: The machine starts with its own script
+        timeout-minutes: 8 # it waits for k3s for ever. This way the last step still shows the log
         run: |
           tofu -chdir=infra/aws init -input=false
           blanks="{image = var.image, files = local.files, settings = $(cat settings.json)}"
@@ -64,8 +65,7 @@ jobs:
       - name: A version that cannot start is taken back
         run: |
           there=$(kubectl get service prometheus --output jsonpath='{.spec.clusterIP}')
-          python3 /opt/feedlag/release/roll.py --prometheus "http://$there:9090" busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5 | tee said.txt
-          grep -q 'went back: ' said.txt
+          python3 /opt/feedlag/release/roll.py --prometheus "http://$there:9090" busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5 | tee /dev/stderr | grep 'went back: '
       - if: failure()
         run: |
           tail -5 log.txt; sudo journalctl --unit k3s --no-pager --lines 60
