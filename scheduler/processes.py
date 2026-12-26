@@ -64,7 +64,6 @@ class Scheduler(Process):
         self.port = int(self.said.split(",")[0].removeprefix("port "))
 
 
-def worker(address: str, name: str, log: Path, seconds: float = 0.0) -> Process:
-    return Process(
-        [sys.executable, "-m", "scheduler.worker", address, name, str(log), str(seconds)]
-    )
+def worker(address: str, name: str, log: Path, seconds: float = 0.0, npm: str = "") -> Process:
+    command = [sys.executable, "-m", "scheduler.worker", address, name, str(log), str(seconds)]
+    return Process(command + ([npm] if npm else []))

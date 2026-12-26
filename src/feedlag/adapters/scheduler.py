@@ -52,6 +52,7 @@ class SchedulerQueue:
             service + "Work", api.FromWorker.SerializeToString, api.ToWorker.FromString
         )
 
+        self.too_late = 0  # how often a job was no longer ours when we wanted to give it back
         self._news = threading.Condition()  # guards everything below
         self._line: SimpleQueue[api.FromWorker | None] | None = None  # None: not connected
         self._call: grpc.Call | None = None
@@ -243,6 +244,7 @@ class SchedulerQueue:
     def _let_go(self, ticket: int, *, accepted: bool) -> None:
         if not accepted:
             log.info("ticket %s is no longer ours", ticket)
+            self.too_late += ticket in self._unanswered
         self._mine.discard(ticket)
         self._unanswered.pop(ticket, None)
         self._inbox = deque(job for job in self._inbox if job.receipt != str(ticket))
