@@ -1,0 +1,82 @@
+variable "account_id" {
+  description = "The AWS account to build in, twelve digits."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9]{12}$", var.account_id))
+    error_message = "An AWS account id is twelve digits."
+  }
+}
+
+variable "alert_email" {
+  description = "Who hears about it when the money spent passes the budget."
+  type        = string
+}
+
+variable "image" {
+  description = "The version to start with. Later versions are put out by release/roll.py."
+  type        = string
+
+  validation {
+    condition     = can(regex("@sha256:[0-9a-f]{64}$", var.image))
+    error_message = "Name the image by its fingerprint (name@sha256:...). A tag can be moved."
+  }
+}
+
+variable "github_subject" {
+  description = <<-EOT
+    The one GitHub workflow that may release, exactly as GitHub writes it, for example
+    repo:owner@123/feedlag@456:environment:production. Repositories made after July 2026 have the
+    two numbers in it. Left empty, nobody can release from GitHub.
+  EOT
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.github_subject == "" || can(regex("^repo:[^*?]+:environment:[^*?]+$", var.github_subject))
+    error_message = "Name one repository and one environment, without wildcards."
+  }
+}
+
+variable "name" {
+  type    = string
+  default = "feedlag"
+}
+
+variable "region" {
+  type    = string
+  default = "us-east-1"
+}
+
+variable "main_machine" {
+  description = <<-EOT
+    Runs the cluster's control plane and Prometheus. k3s asks for 2 GB of memory at the very least,
+    and that is all a t4g.small has. The C++ scheduler with every npm package in memory needs a
+    t4g.medium, which AWS's free plan does not offer.
+  EOT
+  type        = string
+  default     = "t4g.small"
+}
+
+variable "worker_machine" {
+  type    = string
+  default = "t4g.small"
+}
+
+variable "workers" {
+  description = "How many worker machines to keep alive."
+  type        = number
+  default     = 2
+}
+
+variable "budget_usd" {
+  description = "Send a mail when a month has cost this much."
+  type        = number
+  default     = 10
+}
+
+variable "throwaway" {
+  description = "Destroying also deletes everything that was collected."
+  type        = bool
+  default     = true
+}

@@ -1,0 +1,349 @@
+"""Build everything on a stand-in for AWS, use it with the real code, and take it down again.
+
+This answers what a syntax check cannot. Is the table the one our code expects? Is the role we give
+a machine enough for its work, and does it stop there? Does destroy leave anything behind that would
+go on costing money?
+
+Run it with `make infra`. It needs tofu, and no account.
+"""
+
+from __future__ import annotations
+
+import base64
+import gzip
+import json
+import os
+import re
+import shutil
+import subprocess
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import boto3
+import pytest
+from botocore.exceptions import ClientError
+from moto import settings
+from moto.dynamodb.responses import DynamoHandler
+from moto.server import ThreadedMotoServer
+from moto.sqs.responses import SQSResponse
+from moto.ssm.responses import SimpleSystemManagerResponse
+
+from feedlag.adapters.aws import DynamoLedger, S3Raw, SqsQueue
+from feedlag.core.record import taken_down
+from feedlag.ports import State, Update
+
+ROOT = Path(__file__).parents[2]
+NOW = 1_800_000_000.0
+REFUSED = r"not authorized|AccessDenied|Forbidden"
+WORKFLOW = "repo:someone@1/feedlag@2:environment:production"
+GIVEN = {
+    "account_id": "123456789012",
+    "alert_email": "someone@example.com",
+    "image": "ghcr.io/someone/feedlag@sha256:" + "0123456789" * 6 + "0123",
+    "github_subject": WORKFLOW,
+}
+
+
+def table_that_is_meant(self: Any) -> str:
+    asked = self.body
+    name = asked.get("TableName") or next(iter(asked.get("RequestItems", ["*"])))
+    index = f"/index/{asked['IndexName']}" if "IndexName" in asked else ""
+    return f"arn:aws:dynamodb:us-east-1:{GIVEN['account_id']}:table/{name}{index}"
+
+
+def parameter_that_is_meant(self: Any) -> str:
+    return f"arn:aws:ssm:us-east-1:{GIVEN['account_id']}:parameter{self._get_param('Name')}"
+
+
+def right_that_is_meant(self: Any) -> str:
+    """There is no right of its own for sending ten messages at once. It is the one for sending."""
+    return str(self._get_action()).removesuffix("Batch")
+
+
+# The stand-in needs addresses like /bucket/key. What it cannot do, it answers with an error, and by
+# default that would be tried 25 times. It forgets the labels of buckets and templates, and then a
+# second look would always find something. Everything else is used as it is.
+ONLY_HERE = """
+provider "aws" {
+  s3_use_path_style = true
+  max_retries       = 2
+  default_tags {
+    tags = {}
+  }
+}
+"""
+NOT_THERE = "-exclude=aws_budgets_budget.month"  # it knows too little about budgets
+
+
+@dataclass
+class Cloud:
+    url: str
+    folder: Path
+    state: dict[str, Any]
+
+    def tofu(self, *args: str) -> subprocess.CompletedProcess[str]:
+        env = {
+            **os.environ,
+            "AWS_ENDPOINT_URL": self.url,
+            "AWS_ACCESS_KEY_ID": "local",
+            "AWS_SECRET_ACCESS_KEY": "local",
+            "TF_DATA_DIR": str(self.folder / "data"),
+            **{f"TF_VAR_{k}": v for k, v in GIVEN.items()},
+        }
+        return subprocess.run(
+            ["tofu", f"-chdir={self.folder / 'infra/aws'}", *args, "-no-color"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=170,
+        )
+
+    def client(self, service: str, **login: str) -> Any:
+        keys = login or {"aws_access_key_id": "local", "aws_secret_access_key": "local"}
+        return boto3.client(service, endpoint_url=self.url, region_name="us-east-1", **keys)  # type: ignore[call-overload]
+
+    def everyone_may_do_anything(self, yes: bool) -> None:
+        """The stand-in only looks at policies when told to."""
+        settings.INITIAL_NO_AUTH_ACTION_COUNT = float("inf" if yes else 0)
+
+
+@pytest.fixture(scope="module")
+def cloud(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Cloud]:
+    folder = tmp_path_factory.mktemp("cloud")
+    for part in ("infra/aws", "k8s", "monitor", "release"):
+        shutil.copytree(ROOT / part, folder / part)
+    (folder / "infra/aws/only_here_override.tf").write_text(ONLY_HERE)
+
+    with pytest.MonkeyPatch.context() as patch:
+        # A right to one table is a right to that table only. The stand-in checks this for buckets,
+        # queues and roles. For the other two it has a hook, but nothing in it.
+        for service, hook, meant in (
+            (DynamoHandler, "_determine_resource", table_that_is_meant),
+            (SimpleSystemManagerResponse, "_determine_resource", parameter_that_is_meant),
+            (SQSResponse, "_get_iam_action", right_that_is_meant),
+        ):
+            patch.setattr(service, hook, meant, raising=False)
+        server = ThreadedMotoServer(ip_address="127.0.0.1", port=0, verbose=False)
+        server.start()
+        _, port = server.get_host_and_port()
+        # By name and not by number: some requests go to <account>.localhost.
+        cloud = Cloud(f"http://localhost:{port}", folder, {})
+        for step in (["init"], ["apply", "-auto-approve", NOT_THERE]):
+            done = cloud.tofu(*step)
+            assert done.returncode == 0, done.stdout + done.stderr
+        cloud.state = {
+            k: v["value"] for k, v in json.loads(cloud.tofu("output", "-json").stdout).items()
+        }
+        yield cloud
+        server.stop()
+
+
+@pytest.fixture
+def role(cloud: Cloud) -> Iterator[Callable[[str], Callable[[str], Any]]]:
+    """Borrow a role, and from then on let the stand-in enforce what it may do."""
+
+    def borrow(name: str) -> Callable[[str], Any]:
+        cloud.everyone_may_do_anything(True)
+        arn = f"arn:aws:iam::{GIVEN['account_id']}:role/feedlag-{name}"
+        got = cloud.client("sts").assume_role(RoleArn=arn, RoleSessionName="test")["Credentials"]
+        cloud.everyone_may_do_anything(False)
+        return lambda service: cloud.client(
+            service,
+            aws_access_key_id=got["AccessKeyId"],
+            aws_secret_access_key=got["SecretAccessKey"],
+            aws_session_token=got["SessionToken"],
+        )
+
+    yield borrow
+    cloud.everyone_may_do_anything(True)
+
+
+def test_our_code_works_on_it_with_a_workers_role(cloud: Cloud, role: Any) -> None:
+    client = role("worker")
+    names = cloud.state["settings"]
+    queue = SqsQueue(client("sqs"), names["FEEDLAG_QUEUE_URL"], listen=0)
+    ledger = DynamoLedger(client("dynamodb"), names["FEEDLAG_TABLE"])
+    raw = S3Raw(client("s3"), names["FEEDLAG_BUCKET"])
+
+    first, second = (Update(p, 5, n, False, NOW + n) for n, p in enumerate(["left-pad", "@a/b"]))
+    raw.keep_page([first, second])
+    queue.put([first, second], 0)
+    for update in (first, second):
+        assert ledger.announce(update, NOW)
+    assert [e.update for e in ledger.oldest(State.OPEN, 10)] == [first, second]  # by the index
+
+    jobs = {job.update.package: job for job in queue.take(10)}
+    assert jobs.keys() == {"left-pad", "@a/b"}
+    ledger.start(first, "worker-1", NOW)
+    raw.keep_record(first, taken_down("left-pad", 5, int(NOW)))
+    assert ledger.settle(first, State.RECORDED, NOW, got_rev=5)
+    queue.done(jobs["left-pad"])
+    queue.later(jobs["@a/b"], 60)
+
+    assert queue.counts().held == 1
+    assert ledger.known([first, second]) == {("left-pad", 5), ("@a/b", 5)}
+    assert list(raw.pages()) == [[first, second]]
+
+
+def test_finished_lines_are_forgotten_after_a_while(cloud: Cloud) -> None:
+    """Our code writes `forget_at`. If the table does not know that word, it only ever grows."""
+    table = cloud.state["settings"]["FEEDLAG_TABLE"]
+    said = cloud.client("dynamodb").describe_time_to_live(TableName=table)
+    assert said["TimeToLiveDescription"] == {
+        "TimeToLiveStatus": "ENABLED",
+        "AttributeName": "forget_at",
+    }
+
+
+def test_a_worker_reads_the_word_for_joining_and_no_other_secret(cloud: Cloud, role: Any) -> None:
+    """AWS's ready-made policy for a shell would let it read all of them."""
+    everything = cloud.client("ssm")
+    for name in ("join-word", "mongo-uri", "people-key"):
+        everything.put_parameter(Name=f"/feedlag/{name}", Value="x", Type="SecureString")
+
+    def read(who: str) -> list[str]:
+        ssm, got = role(who)("ssm"), []
+        for name in ("join-word", "mongo-uri", "people-key"):
+            try:
+                ssm.get_parameter(Name=f"/feedlag/{name}", WithDecryption=True)
+                got.append(name)
+            except ClientError as error:
+                if not re.search(REFUSED, str(error)):
+                    raise
+        return got
+
+    assert read("worker") == ["join-word"]
+    assert read("main") == ["join-word", "mongo-uri", "people-key"]
+
+
+def test_a_workers_role_stops_there(cloud: Cloud, role: Any) -> None:
+    client, names = role("worker"), cloud.state["settings"]
+    forbidden: list[Callable[[], Any]] = [
+        lambda: client("dynamodb").scan(TableName="another-table"),
+        lambda: client("dynamodb").delete_table(TableName=names["FEEDLAG_TABLE"]),
+        lambda: client("s3").delete_bucket(Bucket=names["FEEDLAG_BUCKET"]),
+        lambda: client("sqs").purge_queue(QueueUrl=names["FEEDLAG_QUEUE_URL"]),
+        lambda: client("ssm").put_parameter(Name="/feedlag/join-word", Value="x", Type="String"),
+        lambda: client("iam").list_roles(),
+        lambda: client("ec2").describe_instances(),
+    ]
+    for attempt in forbidden:
+        with pytest.raises(ClientError, match=REFUSED):
+            attempt()
+
+
+def test_only_the_named_workflow_can_borrow_the_release_role(cloud: Cloud) -> None:
+    said = cloud.client("iam").get_role(RoleName="feedlag-release")["Role"]
+    [rule] = said["AssumeRolePolicyDocument"]["Statement"]
+    assert rule["Condition"] == {
+        "StringEquals": {
+            "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+            "token.actions.githubusercontent.com:sub": WORKFLOW,
+        }
+    }
+
+
+def test_the_release_role_can_ask_for_one_thing(cloud: Cloud) -> None:
+    said = cloud.client("iam").get_role_policy(
+        RoleName="feedlag-release", PolicyName="roll-and-nothing-else"
+    )["PolicyDocument"]["Statement"]
+    assert [s["Action"] for s in said] == ["ssm:SendCommand", "ssm:GetCommandInvocation"]
+    assert sorted(r.split(":", 5)[5] for r in said[0]["Resource"]) == [
+        "document/feedlag-roll",
+        f"instance/{cloud.state['main_machine']}",
+    ]
+
+
+def start_scripts(cloud: Cloud) -> dict[str, str]:
+    ec2 = cloud.client("ec2")
+    main = ec2.describe_instance_attribute(
+        InstanceId=cloud.state["main_machine"], Attribute="userData"
+    )["UserData"]["Value"]
+    [version] = ec2.describe_launch_template_versions(
+        LaunchTemplateName="feedlag-worker", Versions=["$Latest"]
+    )["LaunchTemplateVersions"]
+    packed = {"main": main, "worker": version["LaunchTemplateData"]["UserData"]}
+    for name, body in packed.items():
+        assert len(base64.b64decode(body)) < 16_384, f"{name}: AWS takes no longer one"
+    return {n: gzip.decompress(base64.b64decode(body)).decode() for n, body in packed.items()}
+
+
+def test_the_start_scripts_are_sound(cloud: Cloud, tmp_path: Path) -> None:
+    """As the machines get them, with every blank filled in."""
+    for name, text in start_scripts(cloud).items():
+        own = re.sub(r"<<'END_OF_FILE'.*?\nEND_OF_FILE\n", "", text, flags=re.DOTALL)
+        assert "${" not in own, f"{name}: something was left blank"
+        script = tmp_path / f"{name}.sh"
+        script.write_text(text)
+        done = subprocess.run(["shellcheck", str(script)], capture_output=True, text=True)
+        assert done.returncode == 0, done.stdout
+
+
+def test_every_file_arrives_in_one_piece(cloud: Cloud) -> None:
+    text = start_scripts(cloud)["main"]
+    sent = re.findall(
+        r"""cat > "/opt/feedlag/(\S+)" <<'END_OF_FILE'\n(.*?\n)END_OF_FILE\n""", text, re.DOTALL
+    )
+    files = {path: body for path, body in sent if path != "forget-machines.sh"}
+    assert files == {path: (ROOT / path).read_text() for path in files}
+    assert {"release/roll.py", "k8s/put.sh", "k8s/worker.yaml"} <= files.keys()
+
+
+def test_a_machine_is_taken_off_the_list_when_it_was_silent_twice(tmp_path: Path) -> None:
+    kubectl = tmp_path / "kubectl"
+    kubectl.write_text(
+        """#!/bin/bash
+if [ "$1" = get ]; then cat nodes; else echo "$@" >> asked; fi
+"""
+    )
+    kubectl.chmod(0o755)
+
+    def look(*nodes: str) -> str:
+        (tmp_path / "nodes").write_text("".join(f"{n}   <none>   5d   v1.37.4\n" for n in nodes))
+        (tmp_path / "asked").write_text("")
+        subprocess.run(
+            ["bash", str(ROOT / "infra/aws/forget-machines.sh"), "last"],
+            env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"},
+            cwd=tmp_path,
+            check=True,
+        )
+        return (tmp_path / "asked").read_text()
+
+    assert look("a   Ready", "b   NotReady") == ""
+    assert look("a   NotReady", "b   NotReady,SchedulingDisabled", "c   Ready") == "delete node b\n"
+    assert look("a   Ready", "c   NotReady") == ""  # a came back in time
+    assert look("a   Ready", "c   Ready") == ""
+
+
+def test_a_second_look_finds_nothing_to_change(cloud: Cloud) -> None:
+    done = cloud.tofu("plan", "-detailed-exitcode", NOT_THERE)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_destroy_leaves_nothing_behind(cloud: Cloud) -> None:
+    """Last, because it takes everything down. The bucket still has files in it by now."""
+    done = cloud.tofu("destroy", "-auto-approve")
+    assert done.returncode == 0, done.stdout + done.stderr
+    ec2, iam = cloud.client("ec2"), cloud.client("iam")
+    running = [
+        i["InstanceId"]
+        for r in ec2.describe_instances()["Reservations"]
+        for i in r["Instances"]
+        if i["State"]["Name"] not in ("terminated", "shutting-down")
+    ]
+    left = {
+        "buckets": cloud.client("s3").list_buckets()["Buckets"],
+        "tables": cloud.client("dynamodb").list_tables()["TableNames"],
+        "queues": cloud.client("sqs").list_queues().get("QueueUrls", []),
+        "machines": running,
+        "disks": ec2.describe_volumes(Filters=[{"Name": "status", "Values": ["available"]}])[
+            "Volumes"
+        ],
+        "templates": ec2.describe_launch_templates()["LaunchTemplates"],
+        "groups": cloud.client("autoscaling").describe_auto_scaling_groups()["AutoScalingGroups"],
+        "roles": [r["RoleName"] for r in iam.list_roles()["Roles"] if "feedlag" in r["RoleName"]],
+        "logins": iam.list_open_id_connect_providers()["OpenIDConnectProviderList"],
+    }
+    assert left == {name: [] for name in left}

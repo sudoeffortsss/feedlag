@@ -1,0 +1,116 @@
+# The pipeline on AWS
+
+One command builds it, one takes it down again.
+
+| what | why |
+|---|---|
+| one `t4g.small`, always on | runs the cluster (k3s) and Prometheus |
+| two `t4g.small` spare machines | run the workers. They are cheap because AWS may take them back at any time. The group then starts another one, and it joins by itself |
+| a queue, a table, a bucket | the work to do, the ledger, and every raw line from npm. None of them is on a machine, so losing a machine loses no update |
+| a role for one GitHub workflow | it can put out one version and send no other command |
+| a budget | a mail when a month has cost more than you wanted |
+
+No machine has an open port, and nobody has a long-lived key.
+
+## Build it
+
+You need `tofu`, the `aws` command with a login, and a MongoDB address.
+
+1. The settings. They stay in your home folder, not in this repository:
+
+   ```sh
+   mkdir -p ~/.feedlag-aws
+   cat > ~/.feedlag-aws/feedlag.tfvars <<'END'
+   account_id  = "123456789012"
+   alert_email = "you@example.com"
+   image       = "ghcr.io/you/feedlag@sha256:..."
+   END
+   ```
+
+2. The two secrets, by hand and once. This way they are never in a file here, in the state or in
+   your shell's history. The first line waits for you to paste the address and does not show it:
+
+   ```sh
+   { read -rs uri && printf %s "$uri"; } | aws ssm put-parameter --type SecureString \
+     --name /feedlag/mongo-uri --value file:///dev/stdin
+   openssl rand -hex 32 | tr -d '\n' | aws ssm put-parameter --type SecureString \
+     --name /feedlag/people-key --value file:///dev/stdin
+   ```
+
+   The second one hides the names of npm's maintainers in our records. With another key the same
+   person gets another code, so keep it for as long as you keep the records.
+
+3. Build:
+
+   ```sh
+   cd infra/aws
+   tofu init -backend-config=path=$HOME/.feedlag-aws/terraform.tfstate
+   tofu apply -var-file=$HOME/.feedlag-aws/feedlag.tfvars
+   ```
+
+A shell on the main machine, without a port or a key:
+
+```sh
+aws ssm start-session --target "$(tofu output -raw main_machine)"
+```
+
+Its start-up log is in `/var/log/cloud-init-output.log`. The status page is not on the internet
+either. Ask for its address there, and bring it to your own machine through the same kind of session:
+
+```sh
+kubectl -n feedlag get service status -o jsonpath='{.spec.clusterIP}'     # on the main machine
+aws ssm start-session --target "$(tofu output -raw main_machine)" \
+  --document-name AWS-StartPortForwardingSessionToRemoteHost \
+  --parameters host=10.43.1.2,portNumber=80,localPortNumber=8080          # on yours
+```
+
+Then it is at http://localhost:8080.
+
+## Release from GitHub
+
+AWS has to know exactly which workflow it may trust. In repositories made after July 15, 2026 that
+name has two numbers in it. This prints it, ready for the settings:
+
+```sh
+gh api repos/you/feedlag --jq '"github_subject = \"repo:" + .owner.login + "@" + (.owner.id | tostring)
+  + "/" + .name + "@" + (.id | tostring) + ":environment:production\""' >> ~/.feedlag-aws/feedlag.tfvars
+```
+
+Apply again, and tell GitHub where to go:
+
+```sh
+gh api --method PUT repos/you/feedlag/environments/production
+gh variable set RELEASE_ROLE --body "$(tofu output -raw release_role)"
+gh variable set MAIN_MACHINE --body "$(tofu output -raw main_machine)"
+```
+
+From then on, `gh workflow run release` puts out whatever is on `main`. What happens on the machine
+is in `release/roll.py`. The machines fetch the image without a password, so the package `feedlag`
+on GitHub has to be public.
+
+## Take it down
+
+```sh
+tofu destroy -var-file=$HOME/.feedlag-aws/feedlag.tfvars
+aws ssm delete-parameters --names /feedlag/mongo-uri /feedlag/people-key /feedlag/join-word
+```
+
+This also deletes everything that was collected. With `throwaway = false` the table stays, and so
+does a bucket that has files in it. The command then ends with an error that says so.
+
+## What has been tried, and what has not
+
+`make infra` builds all of this on a stand-in for AWS, runs the pipeline's own code against it with
+a worker's role, checks that this role can do nothing more, and takes it down again. The stand-in
+starts no machines. So the start scripts have been checked for mistakes, but they have never run,
+and none of this has been on a real account yet.
+
+## Good to know
+
+- 2 GB is the least k3s asks for on its main machine, and that is all a `t4g.small` has. The C++
+  scheduler with every npm package in memory does not fit next to it.
+- The files in `k8s/`, `monitor/` and `release/roll.py` go to the main machine once, when it is new.
+  To bring newer ones, replace it with `tofu apply -replace=aws_instance.main`. The workers follow
+  by themselves. Nothing is lost, because nothing is kept there except Prometheus' own history.
+- A machine that AWS took back would stay on the cluster's list for good. `forget-machines.sh`
+  takes it off after it has been silent for ten to twenty minutes.
