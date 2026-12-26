@@ -51,7 +51,8 @@ jobs:
           # hands out by address, and here strangers share ours. If the mirror is down, k3s goes there.
           sed -i 's|^configs:$|mirrors: {docker.io: {endpoint: ["https://mirror.gcr.io"]}}\n&|' start-main.sh
           grep -q '^mirrors: ' start-main.sh
-          sudo --preserve-env bash start-main.sh
+          # Only this goes along. On AWS the script gets no KUBECONFIG and no home folder from anybody.
+          sudo --preserve-env=AWS_ENDPOINT_URL,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY bash start-main.sh
           sudo kubectl config set-context --current --namespace feedlag
           sudo chmod a+r "$KUBECONFIG"
           kubectl wait --for condition=Available deployment --all --timeout 300s
