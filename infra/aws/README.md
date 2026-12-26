@@ -83,11 +83,12 @@ A shell on the main machine, without a port or a key:
 aws ssm start-session --target "$(tofu output -raw main_machine)"
 ```
 
-Its start-up log is in `/var/log/cloud-init-output.log`. The status page is not on the internet
-either. Ask for its address there, and bring it to your own machine through the same kind of session:
+There you are not root: `sudo less /var/log/cloud-init-output.log` shows how it started, and `kubectl`
+needs `sudo` and its full name. The status page is not on the internet either. Ask for its address
+there, and bring it to your own machine through the same kind of session:
 
 ```sh
-kubectl -n feedlag get service status -o jsonpath='{.spec.clusterIP}'     # on the main machine
+sudo /usr/local/bin/kubectl -n feedlag get service status -o jsonpath='{.spec.clusterIP}'  # there
 aws ssm start-session --target "$(tofu output -raw main_machine)" \
   --document-name AWS-StartPortForwardingSessionToRemoteHost \
   --parameters host=10.43.1.2,portNumber=80,localPortNumber=8080          # on yours
@@ -228,7 +229,8 @@ numbers, but no mail has ever come. And none of this has been on a real account 
   So it is full after about thirteen hours. Nothing is lost then, but nothing gets finished either.
 - At the very first start the worker machines have not joined yet, so the workers may all start on the
   main machine, and Kubernetes never moves them. Once all machines are there,
-  `kubectl -n feedlag delete pod -l program=worker` makes them start again and spread.
+  `sudo /usr/local/bin/kubectl -n feedlag delete pod -l program=worker` makes them start again and
+  spread.
 - 2 GB is the least k3s asks for on its main machine, and that is all a `t4g.small` has. So that
   machine gets 2 GB of swap as well. Only k3s can use it, Kubernetes keeps our programs in memory. The
   C++ scheduler with every npm package in memory does not fit next to all this.
@@ -238,7 +240,7 @@ numbers, but no mail has ever come. And none of this has been on a real account 
   one, without a word:
 
   ```sh
-  kubectl -n feedlag get deployment worker -o jsonpath='{..image}'     # on the main machine
+  sudo /usr/local/bin/kubectl -n feedlag get deployment worker -o jsonpath='{..image}'  # there
   tofu apply -replace=aws_instance.main -var-file=$HOME/.feedlag-aws/feedlag.tfvars
   gh variable set MAIN_MACHINE --body "$(tofu output -raw main_machine)"
   ```
