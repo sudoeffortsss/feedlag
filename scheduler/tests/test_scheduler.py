@@ -144,20 +144,24 @@ def test_the_scheduler_dies_again_and_again_and_every_job_still_runs_exactly_onc
                 queue.done(job)
 
     queues = [connect(scheduler, f"w{n}", 0.5) for n in range(3)]
-    threads = [threading.Thread(target=work, args=[queue]) for queue in queues]
+    threads = [threading.Thread(target=work, args=[queue], daemon=True) for queue in queues]
     for thread in threads:
         thread.start()
     poller = connect(scheduler)
-    for turn in range(6):
-        poller.put([up(f"p{turn}-{n}") for n in range(100)], 0)
-        time.sleep(0.2)
-        scheduler.kill()
-        poller_thread = threading.Thread(target=poller.put, args=[[up(f"late-{turn}")], 0])
-        poller_thread.start()  # handed in while nobody is there to take it
-        scheduler.start()
-        poller_thread.join()
-    eventually(lambda: sum(ran.values()) >= 606 and not poller.counts().held)
-    stop.append(True)
+    try:
+        for turn in range(6):
+            poller.put([up(f"p{turn}-{n}") for n in range(100)], 0)
+            time.sleep(0.2)
+            scheduler.kill()
+            poller_thread = threading.Thread(target=poller.put, args=[[up(f"late-{turn}")], 0])
+            poller_thread.start()  # handed in while nobody is there to take it
+            scheduler.start()
+            poller_thread.join()
+        # Most of this is waiting for the disk, which has to have every step of every job. That is
+        # nine seconds on a quiet laptop. With flushes of 28 ms it was 23, and nothing was lost.
+        eventually(lambda: sum(ran.values()) >= 606 and not poller.counts().held, seconds=120)
+    finally:
+        stop.append(True)  # else they go on for ever if this fails, and pytest never ends
     for thread in threads:
         thread.join()
     assert set(ran.values()) == {1}

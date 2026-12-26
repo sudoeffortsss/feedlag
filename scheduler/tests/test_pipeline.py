@@ -87,7 +87,7 @@ def test_nothing_is_lost_while_the_scheduler_dies_again_and_again(scheduler: Sch
     stop: list[bool] = []
 
     def start(run: Callable[..., None], *args: Any, **more: Any) -> threading.Thread:
-        thread = threading.Thread(target=run, args=args, kwargs=more)
+        thread = threading.Thread(target=run, args=args, kwargs=more, daemon=True)
         thread.start()
         return thread
 
@@ -108,17 +108,19 @@ def test_nothing_is_lost_while_the_scheduler_dies_again_and_again(scheduler: Sch
         threads.append(start(work, one, stop, at_once=4, idle=1.0))
 
     rng, deaths = random.Random(7), 0
-    while clock.now() < START + 3_600:
-        time.sleep(rng.uniform(0.3, 1.5))
-        scheduler.kill()
-        time.sleep(rng.uniform(0, 0.3))
-        scheduler.start()
-        deaths += 1
-    until = time.monotonic() + 30 * SLOWER
-    while (first := books.first_book(ledger, raw)).still_open or clock.now() < START + 4_400:
-        assert time.monotonic() < until, first
-        time.sleep(0.1)
-    stop.append(True)
+    try:
+        while clock.now() < START + 3_600:
+            time.sleep(rng.uniform(0.3, 1.5))
+            scheduler.kill()
+            time.sleep(rng.uniform(0, 0.3))
+            scheduler.start()
+            deaths += 1
+        until = time.monotonic() + 120 * SLOWER  # much of it is waiting for the disk
+        while (first := books.first_book(ledger, raw)).still_open or clock.now() < START + 4_400:
+            assert time.monotonic() < until, first
+            time.sleep(0.1)
+    finally:
+        stop.append(True)  # else they go on for ever if this fails, and pytest never ends
     for thread in threads:
         thread.join()
     for queue in queues:
