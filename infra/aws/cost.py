@@ -1,6 +1,6 @@
 """What a million updates cost on AWS, counted and not guessed.
 
-    python infra/aws/cost.py release/tapes/2026-12-26-one-hour.jsonl.gz
+    python -m infra.aws.cost release/tapes/2026-12-26-one-hour.jsonl.gz
 
 The recorded hour goes through the real poller, the real worker and our real code for DynamoDB and
 S3, on a stand-in for AWS, while the status page and the watcher outside look on as often as they

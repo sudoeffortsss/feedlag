@@ -189,7 +189,7 @@ About $2.66 a day in us-east-1, at AWS's public prices of December 2026. MongoDB
 is counted, not guessed:
 
 ```sh
-python infra/aws/cost.py release/tapes/2026-12-26-one-hour.jsonl.gz
+python -m infra.aws.cost release/tapes/2026-12-26-one-hour.jsonl.gz
 ```
 
 plays an hour of real traffic through all the programs, on a stand-in for AWS, and counts every
