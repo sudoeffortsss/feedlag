@@ -13,9 +13,11 @@ on:
 
 permissions: {}
 
-# One at a time, and never stopped halfway.
+# One at a time, and never stopped halfway. Until infra/aws has been built, a release only makes an
+# image. Then there is no halfway, and a new one takes the place of the one before.
 concurrency:
   group: release
+  cancel-in-progress: ${{ vars.RELEASE_ROLE == '' }}
 
 jobs:
   checks:
