@@ -63,12 +63,16 @@ locals {
     { "forget-machines.sh" = file("${path.module}/forget-machines.sh") },
   )
 
-  # Both kinds of machine start with the same few steps.
+  # Both kinds of machine start with the same few steps, in start-both.sh.
   start = {
-    name         = var.name
-    region       = var.region
-    k3s_version  = "v1.37.4+k3s1"
-    k3s_checksum = "01b36617b995c4f796072a711c52eb82631cb7340e0de07884b80ff6125118f0" # arm64
+    name = var.name
+    both = trimspace(templatefile("${path.module}/start-both.sh", {
+      name         = var.name
+      region       = var.region
+      owner        = split("/", var.image)[1] # ghcr.io/<owner>/feedlag@...
+      k3s_version  = "v1.37.4+k3s1"
+      k3s_checksum = "01b36617b995c4f796072a711c52eb82631cb7340e0de07884b80ff6125118f0" # arm64
+    }))
 
     # The same as in k3s' own installer. The 0 matters: a small machine may need longer than the 90
     # seconds after which systemd would end it and begin again.

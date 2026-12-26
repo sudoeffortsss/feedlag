@@ -27,18 +27,25 @@ You need `tofu`, the `aws` command with a login, and a MongoDB address.
    END
    ```
 
-2. The two secrets, by hand and once. This way they are never in a file here, in the state or in
-   your shell's history. The first line waits for you to paste the address and does not show it:
+2. The three secrets, by hand and once. This way they are never in a file here, in the state or in
+   your shell's history. The first two commands wait for you to paste something and do not show it:
 
    ```sh
    { read -rs uri && printf %s "$uri"; } | aws ssm put-parameter --type SecureString \
      --name /feedlag/mongo-uri --value file:///dev/stdin
+   { read -rs token && printf %s "$token"; } | aws ssm put-parameter --type SecureString \
+     --name /feedlag/image-token --value file:///dev/stdin
    openssl rand -hex 32 | tr -d '\n' | aws ssm put-parameter --type SecureString \
      --name /feedlag/people-key --value file:///dev/stdin
    ```
 
-   The second one hides the names of npm's maintainers in our records. With another key the same
-   person gets another code, so keep it for as long as you keep the records.
+   - `mongo-uri` is the address of the database, with its password.
+   - `image-token` lets the machines fetch the image from GitHub while it is private. Make a
+     [classic token](https://github.com/settings/tokens/new?scopes=read:packages&description=feedlag-aws)
+     with `read:packages` and nothing else, for as many days as you need it. GitHub's packages accept
+     no other kind. If the image is public, leave this one out.
+   - `people-key` hides the names of npm's maintainers in our records. With another key the same
+     person gets another code, so keep it for as long as you keep the records.
 
 3. Build:
 
@@ -85,8 +92,7 @@ gh variable set MAIN_MACHINE --body "$(tofu output -raw main_machine)"
 ```
 
 From then on, `gh workflow run release` puts out whatever is on `main`. What happens on the machine
-is in `release/roll.py`. The machines fetch the image without a password, so the package `feedlag`
-on GitHub has to be public.
+is in `release/roll.py`.
 
 ## If the workers do not come
 
@@ -102,8 +108,11 @@ settings and apply again.
 
 ```sh
 tofu destroy -var-file=$HOME/.feedlag-aws/feedlag.tfvars
-aws ssm delete-parameters --names /feedlag/mongo-uri /feedlag/people-key /feedlag/join-word
+aws ssm delete-parameters --names /feedlag/mongo-uri /feedlag/image-token /feedlag/people-key \
+  /feedlag/join-word
 ```
+
+Then delete the token on GitHub as well.
 
 This also deletes everything that was collected. With `throwaway = false` the table stays, and so
 does a bucket that has files in it. The command then ends with an error that says so.

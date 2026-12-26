@@ -69,7 +69,7 @@ data "aws_iam_policy_document" "main" {
   source_policy_documents = [data.aws_iam_policy_document.pipeline.json]
 
   # It makes up the word that lets a machine join the cluster. So this never passes through here or
-  # through the state file. The other two are put there by hand, once. See README.md.
+  # through the state file. The other three are put there by hand, once. See README.md.
   statement {
     actions   = ["ssm:PutParameter"]
     resources = ["${local.parameters}/join-word"]
@@ -77,7 +77,9 @@ data "aws_iam_policy_document" "main" {
 
   statement {
     actions   = ["ssm:GetParameter"]
-    resources = [for name in ["join-word", "mongo-uri", "people-key"] : "${local.parameters}/${name}"]
+    resources = [
+      for name in ["join-word", "image-token", "mongo-uri", "people-key"] : "${local.parameters}/${name}"
+    ]
   }
 }
 
@@ -86,7 +88,7 @@ data "aws_iam_policy_document" "worker" {
 
   statement {
     actions   = ["ssm:GetParameter"]
-    resources = ["${local.parameters}/join-word"]
+    resources = [for name in ["join-word", "image-token"] : "${local.parameters}/${name}"]
   }
 }
 

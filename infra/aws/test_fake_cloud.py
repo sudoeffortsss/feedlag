@@ -23,6 +23,7 @@ from typing import Any
 
 import boto3
 import pytest
+import yaml
 from botocore.exceptions import ClientError
 from moto import settings
 from moto.dynamodb.responses import DynamoHandler
@@ -199,15 +200,18 @@ def test_finished_lines_are_forgotten_after_a_while(cloud: Cloud) -> None:
     }
 
 
-def test_a_worker_reads_the_word_for_joining_and_no_other_secret(cloud: Cloud, role: Any) -> None:
+def test_a_worker_reads_what_it_needs_to_start_and_no_other_secret(cloud: Cloud, role: Any) -> None:
     """AWS's ready-made policy for a shell would let it read all of them."""
-    everything = cloud.client("ssm")
-    for name in ("join-word", "mongo-uri", "people-key"):
+    everything, secrets = (
+        cloud.client("ssm"),
+        ["join-word", "image-token", "mongo-uri", "people-key"],
+    )
+    for name in secrets:
         everything.put_parameter(Name=f"/feedlag/{name}", Value="x", Type="SecureString")
 
     def read(who: str) -> list[str]:
         ssm, got = role(who)("ssm"), []
-        for name in ("join-word", "mongo-uri", "people-key"):
+        for name in secrets:
             try:
                 ssm.get_parameter(Name=f"/feedlag/{name}", WithDecryption=True)
                 got.append(name)
@@ -216,8 +220,8 @@ def test_a_worker_reads_the_word_for_joining_and_no_other_secret(cloud: Cloud, r
                     raise
         return got
 
-    assert read("worker") == ["join-word"]
-    assert read("main") == ["join-word", "mongo-uri", "people-key"]
+    assert read("worker") == ["join-word", "image-token"]
+    assert read("main") == secrets
 
 
 def test_a_workers_role_stops_there(cloud: Cloud, role: Any) -> None:
@@ -294,30 +298,64 @@ def test_every_file_arrives_in_one_piece(cloud: Cloud) -> None:
     assert needed <= files.keys()
 
 
+@dataclass
+class Machine:
+    """Runs the first half of a start script in a folder, up to where k3s would begin."""
+
+    text: str
+    folder: Path
+
+    def __post_init__(self) -> None:
+        self.store = self.folder / "store"  # what is in the parameter store, one file for each
+        self.store.mkdir(exist_ok=True)
+        (self.folder / "aws").write_text(
+            f"""#!/bin/bash
+file="{self.store}/$(basename "$4")"
+if [ "$2" = get-parameter ]; then exec cat "$file"; fi
+value="${{!#}}"
+cp "${{value#file://}}" "$file"
+"""
+        )
+        (self.folder / "aws").chmod(0o755)
+
+    def start(self, name: str) -> Path:
+        home = self.folder / name
+        begin, end = self.text.index("secret() {"), self.text.index("cat > /etc/systemd/system/k3s")
+        part = (
+            self.text[begin:end].replace("/etc/", f"{home}/etc/").replace("/opt/", f"{home}/opt/")
+        )
+        (home / "etc").mkdir(parents=True)
+        (home / "part.sh").write_text("set -euo pipefail\nln() { :; }\n" + part)
+        env = {**os.environ, "PATH": f"{self.folder}:{os.environ['PATH']}"}
+        done = subprocess.run(
+            ["bash", str(home / "part.sh")], env=env, capture_output=True, text=True
+        )
+        assert done.returncode == 0, done.stderr
+        (home / "said").write_text(done.stdout + done.stderr)
+        return home
+
+
 def test_a_new_main_machine_keeps_the_word_for_joining(cloud: Cloud, tmp_path: Path) -> None:
     """Workers that start at the same moment may have read it already."""
-    text = start_scripts(cloud)["main"]
-    piece = text[text.index("secret() {") : text.index("cat > /etc/systemd/system/k3s.service")]
-    script, store, aws = tmp_path / "piece.sh", tmp_path / "store", tmp_path / "aws"
-    aws.write_text(
-        f"""#!/bin/bash
-if [ "$2" = get-parameter ]; then exec cat {store}; fi
-word="${{!#}}"
-cp "${{word#file://}}" {store}
-"""
-    )
-    aws.chmod(0o755)
-
-    def begin(machine: str) -> str:
-        home = tmp_path / machine
-        script.write_text("set -euo pipefail\n" + piece.replace("/etc/feedlag", str(home)))
-        env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
-        subprocess.run(["bash", str(script)], env=env, check=True, capture_output=True)
-        return (home / "join-word").read_text().strip()
-
-    word = begin("first")
+    machine = Machine(start_scripts(cloud)["main"], tmp_path)
+    word = (machine.start("first") / "etc/feedlag/join-word").read_text().strip()
     assert len(word) > 30
-    assert begin("second") == store.read_text() == word
+    assert (machine.start("second") / "etc/feedlag/join-word").read_text().strip() == word
+
+
+@pytest.mark.parametrize("kind", ["main", "worker"])
+def test_the_key_to_our_image_ends_up_in_one_place(cloud: Cloud, tmp_path: Path, kind: str) -> None:
+    machine = Machine(start_scripts(cloud)[kind], tmp_path)
+    (machine.store / "join-word").write_text("word")
+    assert not (machine.start("public") / "etc/rancher/k3s/registries.yaml").exists()
+
+    (machine.store / "image-token").write_text("ghp_not_a_real_one\n")
+    home = machine.start("private")
+    file = home / "etc/rancher/k3s/registries.yaml"
+    login = {"username": "someone", "password": "ghp_not_a_real_one"}
+    assert yaml.safe_load(file.read_text()) == {"configs": {"ghcr.io": {"auth": login}}}
+    assert file.stat().st_mode & 0o777 == 0o600
+    assert "ghp_" not in (home / "said").read_text()  # what it says ends up in a log
 
 
 def test_a_machine_is_taken_off_the_list_when_it_was_silent_twice(tmp_path: Path) -> None:

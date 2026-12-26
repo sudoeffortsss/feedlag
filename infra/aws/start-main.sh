@@ -2,13 +2,7 @@
 # Turns a fresh machine into the main one. It runs once, as root. The log is in
 # /var/log/cloud-init-output.log.
 set -euo pipefail
-export AWS_DEFAULT_REGION=${region}
-
-# k3s is a single file. It is checked against a fingerprint before it may run.
-curl -fsSL --retry 5 -o /usr/local/bin/k3s \
-  "https://github.com/k3s-io/k3s/releases/download/${urlencode(k3s_version)}/k3s-arm64"
-echo "${k3s_checksum}  /usr/local/bin/k3s" | sha256sum --check
-chmod 755 /usr/local/bin/k3s
+${both}
 ln -sf k3s /usr/local/bin/kubectl
 
 # What goes on the cluster, and what looks after it from outside: release/roll.py brings a new version
@@ -19,10 +13,6 @@ cat > "/opt/feedlag/${path}" <<'END_OF_FILE'
 ${trimsuffix(text, "\n")}
 END_OF_FILE
 %{ endfor ~}
-
-secret() {
-  aws ssm get-parameter --name "/${name}/$1" --with-decryption --query Parameter.Value --output text
-}
 
 # The word that lets a machine join the cluster. It is made up here, once, and only the parameter
 # store knows it. If this machine takes the place of an older one, the word stays: workers that are
