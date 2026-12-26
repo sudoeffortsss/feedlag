@@ -1,7 +1,7 @@
 # Getting a new version out
 
 ```
-push to main ─► every check ─► build the image ─► one worker ─► the others ─► poller and the rest
+you start it ─► every check, and the image ─────► one worker ─► the others ─► poller and the rest
                     │                                 │  10 min      │ one at a time      │  5 min
                     └─ stops here                     └──────────────┴── trouble: everything goes back
 ```
