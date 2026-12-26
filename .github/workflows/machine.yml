@@ -47,6 +47,10 @@ jobs:
           blanks="{image = var.image, files = local.files, settings = $(cat settings.json)}"
           echo "base64encode(templatefile(\"start-main.sh\", merge(local.start, $blanks)))" |
             tofu -chdir=infra/aws console | tr -d '"\n' | base64 --decode > start-main.sh
+          # The one thing that is not as on AWS. k3s has no login for Docker Hub, which counts what it
+          # hands out by address, and here strangers share ours. If the mirror is down, k3s goes there.
+          sed -i 's|^configs:$|mirrors: {docker.io: {endpoint: ["https://mirror.gcr.io"]}}\n&|' start-main.sh
+          grep -q '^mirrors: ' start-main.sh
           sudo --preserve-env bash start-main.sh
           sudo kubectl config set-context --current --namespace feedlag
           sudo chmod a+r "$KUBECONFIG"
