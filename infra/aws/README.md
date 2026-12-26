@@ -57,12 +57,15 @@ You need `tofu`, the `aws` command with a login, and a MongoDB address.
    tofu apply -var-file=$HOME/.feedlag-aws/feedlag.tfvars
    ```
 
-4. AWS asks `alert_email` whether it wants the alarms. Click the link in that mail, then ring one on
-   purpose and see whether it arrives:
+4. AWS asks `alert_email` whether it wants the alarms. Click the link in that mail and the button on
+   the page it opens, then ring one on purpose and see whether it arrives. Only a change sends a mail,
+   so it is set to OK first:
 
    ```sh
-   aws cloudwatch set-alarm-state --alarm-name feedlag-NobodyLooked --state-value ALARM \
-     --state-reason "only a test"
+   for state in OK ALARM; do
+     aws cloudwatch set-alarm-state --alarm-name feedlag-NobodyLooked --state-value $state \
+       --state-reason "only a test"
+   done
    ```
 
    The link is good for two days. After that, apply again and AWS sends a new one. An alarm that was
@@ -223,6 +226,9 @@ numbers, but no mail has ever come. And none of this has been on a real account 
 - MongoDB's free size holds 512 MB, counted without compression and with the indexes. The 8,605 records
   of the first hours on the real feed took 16 KB each on average, and a few took more than a megabyte.
   So it is full after about thirteen hours. Nothing is lost then, but nothing gets finished either.
+- At the very first start the worker machines have not joined yet, so the workers may all start on the
+  main machine, and Kubernetes never moves them. Once all machines are there,
+  `kubectl -n feedlag delete pod -l program=worker` makes them start again and spread.
 - 2 GB is the least k3s asks for on its main machine, and that is all a `t4g.small` has. So that
   machine gets 2 GB of swap as well. Only k3s can use it, Kubernetes keeps our programs in memory. The
   C++ scheduler with every npm package in memory does not fit next to all this.
