@@ -92,7 +92,8 @@ class Stage:
             "FEEDLAG_SPEED": str(speed),
             "FEEDLAG_HOLD": str(max(1, round(HOLD / speed))),
         }
-        self.services = Services(Settings.from_env(env))  # the same wiring the programs have
+        # The same wiring the programs have, only the judge need not be polite to a made-up npm.
+        self.services = Services(Settings.from_env(env | {"FEEDLAG_NPM_PER_SECOND": "1000"}))
         self.ledger = self.services.ledger
         self.poller = self._run("poller", [*REAL, "poll"], env)
         while (position := self.ledger.load_position()) is None:
