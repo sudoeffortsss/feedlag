@@ -16,6 +16,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+scheduler = ["grpcio>=1.76", "protobuf>=6.33"]
 dev = [
   "boto3-stubs[dynamodb,s3,sqs]",
   "hypothesis",
@@ -37,6 +38,7 @@ feedlag = ["page/*", "py.typed"]
 [tool.ruff]
 line-length = 100
 target-version = "py313"
+extend-exclude = ["src/feedlag/adapters/scheduler_pb2.py*"]  # made from scheduler.proto
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "PT", "C4", "PIE", "RET"]
@@ -44,15 +46,19 @@ select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "PT", "C4", "PIE", "RET"]
 [tool.mypy]
 strict = true
 python_version = "3.13"
-files = ["src", "tools", "drills"]
+files = ["src", "tools", "drills", "release"]
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["moto.*"]
+module = ["moto.*", "grpc.*", "google.*"]
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+module = ["*.scheduler_pb2"]
+ignore_errors = true
+
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "release", "compare"]  # infra/ builds a pretend cloud: make infra
 pythonpath = [".", "src"]
 addopts = "-q --strict-markers"
 markers = ["needs_mongod: starts a private mongod on a free port"]

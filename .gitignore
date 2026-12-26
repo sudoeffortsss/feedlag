@@ -11,3 +11,7 @@ __pycache__/
 .ruff_cache/
 .env
 .DS_Store
+.terraform/
+*.tfstate*
+*.tfvars
+NOTES.local.md
