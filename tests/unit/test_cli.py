@@ -3,6 +3,7 @@
 import signal
 import socket
 import sys
+import time
 from collections.abc import Iterator
 from itertools import pairwise
 from pathlib import Path
@@ -63,8 +64,27 @@ def test_putting_one_back(home: Path, capsys: pytest.CaptureFixture[str]) -> Non
     assert (entry.state, DiskQueue(home).counts().held) == (State.OPEN, 1)
     assert cli.main(["retry", "left-pad", "5"]) == 1  # it is not parked any more
     assert cli.main(["retry", "nobody", "1"]) == 1
-    assert "nobody 1 is not parked" in capsys.readouterr().err
+    assert "nobody 1 needs no help" in capsys.readouterr().err
     assert DiskQueue(home).counts().held == 1
+
+
+def test_an_update_that_the_queue_has_lost(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Its line stays open and no message will ever come for it."""
+    ledger, hour_ago = DiskLedger(home), time.time() - 3_600
+    for package, due in (("lost", hour_ago + 20), ("waiting", time.time() + 60)):
+        ledger.announce(Update(package, 7, 1_007, False, hour_ago), due)
+    cli.main(["parked"])
+    assert [line.split("\t")[0] for line in capsys.readouterr().out.splitlines()] == [
+        "left-pad",
+        "lost",
+    ]
+    assert cli.main(["retry", "waiting", "7"]) == 1
+    assert cli.main(["retry", "lost", "7"]) == 0
+    assert cli.main(["retry", "lost", "7"]) == 1  # one message for it is enough
+    assert DiskQueue(home).counts().held == 1
+    entry = ledger.find("lost", 7)
+    assert entry is not None
+    assert (entry.state, entry.log[-1][1]) == (State.OPEN, "put back by hand")
 
 
 def test_a_missing_setting_is_named(monkeypatch: pytest.MonkeyPatch) -> None:

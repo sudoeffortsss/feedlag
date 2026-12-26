@@ -15,12 +15,13 @@ from . import books, status
 from .config import Services
 from .core import waits
 from .poller import TRAIL_EVERY, Poller, follow
-from .ports import State
+from .ports import PUT_BACK, Entry, State
 from .worker import Worker, work
 
 log = logging.getLogger("feedlag.programs")
 
 COUNT_EVERY = 30.0
+FORGOTTEN = 600.0  # seconds overdue; no queue lets anybody hold a job that long
 
 
 @contextmanager
@@ -142,14 +143,36 @@ def check(services: Services, *, hours: float) -> books.Report:
     return report
 
 
+def _forgotten(services: Services, entry: Entry) -> bool:
+    """Open, and its time came long ago.
+
+    Either there is far more to do than we can, or the queue has lost the message. SQS throws away
+    what is 14 days old, and everything if somebody purges it.
+    """
+    late = status.overdue(entry, services.clock.now())
+    return entry.state is State.OPEN and late > FORGOTTEN
+
+
+def needs_a_person(services: Services) -> Iterator[tuple[Entry, str]]:
+    for entry in services.ledger.oldest(State.PARKED, 1_000):
+        yield entry, entry.reason
+    for entry in services.ledger.oldest(State.OPEN, 1_000):
+        if _forgotten(services, entry):
+            yield entry, "its time came and nobody looked, has the queue lost it?"
+
+
 def retry(services: Services, package: str, rev: int) -> bool:
-    """Put a parked update back. False if there is no such line, or it is not parked.
+    """Put an update back that was set aside or forgotten. False if there is no such line.
 
     Queue first: if we die in between, the message finds a closed line and is dropped, and the
-    update stays parked where a person can still see it.
+    update stays where a person can still see it.
     """
-    entry = services.ledger.find(package, rev)
-    if entry is None or entry.state is not State.PARKED:
+    entry, now = services.ledger.find(package, rev), services.clock.now()
+    if entry is None or not (entry.state is State.PARKED or _forgotten(services, entry)):
         return False
-    services.queue.put([entry.update], 5 / services.settings.speed)
-    return services.ledger.reopen(entry.update, services.clock.now())
+    wait = 5 / services.settings.speed
+    services.queue.put([entry.update], wait)
+    if entry.state is State.PARKED:
+        return services.ledger.reopen(entry.update, now)
+    services.ledger.release(entry.update, PUT_BACK, now, now + wait)
+    return True

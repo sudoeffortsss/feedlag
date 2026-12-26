@@ -14,6 +14,7 @@ groups:
         annotations:
           summary: An update was due {{ $value | humanizeDuration }} ago and nobody looked at it.
           look: Are the workers alive, and the queue? Is there more to do than we may ask npm for?
+            If none of that, feedlag parked lists what the queue has lost.
 
       - alert: FeedNotRead
         expr: time() - max(feedlag_feed_read_time_seconds) > 150

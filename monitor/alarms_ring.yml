@@ -33,6 +33,7 @@ tests:
           - exp_annotations:
               summary: An update was due 5m 0s ago and nobody looked at it.
               look: Are the workers alive, and the queue? Is there more to do than we may ask npm for?
+                If none of that, feedlag parked lists what the queue has lost.
 
   - name: the poller stops at minute ten
     interval: 1m

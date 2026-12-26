@@ -5,7 +5,7 @@ When a version is removed, npm deletes its details. What was recorded here befor
 
 npm says that a package has changed before the details can be fetched. Ask right away and you get
 the copy from before the update, with a friendly 200, or a 404 for a package that was just born. One
-night we asked about 643 updates the moment we heard of them: 240 times it was the older copy,
+night we asked about 661 updates the moment we heard of them: 245 times it was the older copy,
 34 times a 404. feedlag knows which revision it is waiting for, asks again until it has that one,
 and never writes down an older copy.
 
@@ -111,9 +111,11 @@ a verdict: people do hand packages over.
 
 ## What it does not do
 
-- npm's feed shows only the last change of each package. If one changes again before we have looked,
-  nobody ever sees the first. We look every 15 seconds. A line that npm writes down late is seen when
-  we look back, within five minutes. "None is missing" means every update the feed has shown us.
+- npm's feed shows only the last change of each package. If one changes twice before we have looked,
+  nobody sees the revision in between. We look every 15 seconds, and still 107 revisions went by
+  that way that night, next to 10,048 that we heard. What they changed is in the next one, unless
+  that took it back. A line that npm writes down late is seen when we look back, within five minutes.
+  "None is missing" means every update the feed has shown us.
 - Who published a version, and who owns a package, is stored as a mark made with a secret key and not
   as a name. The name of a package is kept as it is, and in `@ann/tool` the first half can be a
   person's account.

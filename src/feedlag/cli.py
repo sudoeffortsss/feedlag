@@ -7,7 +7,7 @@
   feedlag status              serve the page that shows how it is going
   feedlag check               compare everything with npm, and exit with 1 if something is lost
 
-  feedlag parked              what was set aside, and why
+  feedlag parked              what was set aside or forgotten, and why
   feedlag retry PACKAGE REV   put one of those back
   feedlag story PACKAGE       every step of every update of one package
 
@@ -28,7 +28,7 @@ from prometheus_client import start_http_server
 
 from . import local, programs
 from .config import Services, Settings
-from .ports import Entry, State
+from .ports import Entry
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -76,11 +76,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{name:17} {_time(value) if name in ('since', 'until') else value}")
             return 1 if report.lost else 0
         case "parked":
-            for entry in services.ledger.oldest(State.PARKED, 1_000):
-                print(entry.update.package, entry.update.rev, entry.reason, sep="\t")
+            for entry, why in programs.needs_a_person(services):
+                print(entry.update.package, entry.update.rev, why, sep="\t")
         case "retry":
             if not programs.retry(services, given.package, given.rev):
-                print(f"{given.package} {given.rev} is not parked", file=sys.stderr)
+                print(f"{given.package} {given.rev} needs no help", file=sys.stderr)
                 return 1
         case "story":
             for entry in services.ledger.history(given.package):
