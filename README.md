@@ -55,8 +55,9 @@ flowchart LR
   every package in it with what is stored.
 
 What gets recorded: a package that was quiet for a year and publishes again, a new version that runs
-a script on install, an account that never published there before, changed owners, and versions that
-disappear. npm deletes the details of a removed version. Here they stay.
+a script on install, somebody who never published there before, a version without the proof of origin
+that the one before had, changed owners, and versions that disappear. npm deletes the details of a
+removed version. Here they stay.
 
 ## How do you know nothing is lost?
 

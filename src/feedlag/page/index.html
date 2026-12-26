@@ -125,7 +125,8 @@ const when = t => day(t) === day(Date.now() / 1000) ? Object.assign(full(t), { t
 const CHANGES = {
   woke_up: 'published again after a year or more of silence',
   install_script_added: 'a new version runs a script on install',
-  new_publisher: 'published by an account that never did before',
+  new_publisher: 'published by somebody who never did before',
+  proof_missing: 'no proof of where it was built, the version before had one',
   owners_changed: 'the list of owners changed',
   version_removed: 'a version disappeared',
   package_removed: 'taken down',

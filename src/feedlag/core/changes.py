@@ -1,8 +1,9 @@
 """Compare two records of the same package and name what changed.
 
-It names five kinds of change: a package that was quiet for a year publishes again, a new version
-starts running a script on install, an account that never published here before publishes, the
-list of owners changes, or a version disappears.
+What it names: a package that was quiet for a year publishes again, a new version starts running a
+script on install, somebody who never published here before publishes, a version comes without the
+proof of where it was built that the one before had, the list of owners changes, or something
+disappears.
 """
 
 from __future__ import annotations
@@ -11,13 +12,14 @@ from collections.abc import Iterable
 from typing import Any
 
 from . import semver
-from .record import Change, Record, Version
+from .record import BUILD_SYSTEMS, Change, Record, Version
 
 QUIET_SECONDS = 365 * 86_400
 KINDS = (
     "woke_up",
     "install_script_added",
     "new_publisher",
+    "proof_missing",
     "owners_changed",
     "version_removed",
     "package_removed",
@@ -86,8 +88,12 @@ def _check_version(x: Version, so_far: dict[str, Version], add: Any) -> None:
     came_before = semver.previous(x["v"], so_far)
     if x["script"] and came_before and not so_far[came_before]["script"]:
         add("install_script_added", x["v"], came_before)
+    if came_before and so_far[came_before]["proof"] and not x["proof"]:
+        add("proof_missing", x["v"], came_before)
+    # Going over to a build system is not a new person. All 54 "new publishers" of the first hour on
+    # the real feed were that.
     publishers = {y["by"] for y in so_far.values() if y["by"]}
-    if x["by"] and publishers and x["by"] not in publishers:
+    if x["by"] and publishers and x["by"] not in (*publishers, *BUILD_SYSTEMS):
         add("new_publisher", x["v"], by=x["by"])
 
 

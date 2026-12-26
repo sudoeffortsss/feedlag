@@ -30,7 +30,7 @@ from feedlag.adapters.disk import DiskLedger
 from feedlag.adapters.npm import FeedUnavailable, PublicNpm
 from feedlag.core import answers
 from feedlag.core.answers import Kind
-from feedlag.core.record import RUNS_ON_INSTALL, Record, seconds
+from feedlag.core.record import BUILD_SYSTEMS, RUNS_ON_INSTALL, Record, seconds
 from feedlag.ports import Clock, Page, Reply, Update
 
 OLD_VERSIONS = 15
@@ -38,7 +38,7 @@ ASK_AGAIN = {Kind.OLDER: 3.0, Kind.MISSING: 20.0, Kind.BUSY: 60.0, Kind.BROKEN: 
 
 
 class Aliases:
-    """ann -> user-1, every time. The real names are never written anywhere."""
+    """ann -> user-1, every time. The names of people are never written anywhere."""
 
     def __init__(self) -> None:
         self._known: dict[str, str] = {}
@@ -46,6 +46,8 @@ class Aliases:
 
     def __call__(self, person: object) -> dict[str, str]:
         name = person.get("name") if isinstance(person, dict) else person
+        if name in BUILD_SYSTEMS:
+            return {"name": str(name)}
         with self._lock:
             return {"name": self._known.setdefault(str(name), f"user-{len(self._known) + 1}")}
 

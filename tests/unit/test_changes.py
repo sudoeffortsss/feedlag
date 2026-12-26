@@ -94,6 +94,21 @@ def test_someone_new_publishes() -> None:
     assert kinds(rec(4, old), rec(5, old | {"1.3.0": (T0 + 2, manifest("bob"))})) == []
 
 
+def test_going_over_to_a_build_system_is_not_a_new_person() -> None:
+    built = BASE | {"1.2.0": (T0 + 1, manifest("GitHub Actions", proof=True))}
+    assert rec(4, built)["versions"][-1]["by"] == "GitHub Actions"  # nobody's name
+    assert kinds(rec(3, BASE), rec(4, built)) == []
+    # Somebody publishes by hand what the build system used to publish. That is worth a look.
+    by_hand = built | {"1.2.1": (T0 + 2, manifest("bob"))}
+    got = found(rec(4, built), rec(5, by_hand))
+    assert [(c["kind"], c["version"], c.get("since")) for c in got] == [
+        ("proof_missing", "1.2.1", "1.2.0"),
+        ("new_publisher", "1.2.1", None),
+    ]
+    again = by_hand | {"1.2.2": (T0 + 3, manifest("bob"))}
+    assert kinds(rec(5, by_hand), rec(6, again)) == []
+
+
 def test_two_versions_at_once_name_the_new_publisher_once() -> None:
     new = BASE | {"1.2.0": (T0 + 1, manifest("bob")), "1.3.0": (T0 + 2, manifest("bob"))}
     assert kinds(rec(3, BASE), rec(9, new)) == ["new_publisher"]

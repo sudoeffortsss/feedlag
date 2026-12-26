@@ -23,11 +23,15 @@ RUNS_ON_INSTALL = ("preinstall", "install", "postinstall")
 # 26, 2026 it was in 1,317 of the 2,288 packages that had changed within the hour.
 PLACEHOLDER = "0.0.0-stage"
 
+# When a package is published by the build system of its project, npm gives one of these names. They
+# are nobody's name, so they are kept as they are.
+BUILD_SYSTEMS = ("GitHub Actions", "GitLab CI/CD")
+
 
 class Version(TypedDict):
     v: str
     at: int  # seconds since 1970; 0 if npm does not say
-    by: str  # mark of the account that published it; "" if npm does not say
+    by: str  # who published it: the mark of an account, or a build system; "" if npm does not say
     script: bool  # runs something on the user's machine during install
     proof: bool  # carries a provenance statement
 
@@ -84,7 +88,7 @@ def _version(v: str, manifest: Mapping[str, Any], at: int, people: People) -> Ve
     return {
         "v": v,
         "at": at,
-        "by": people.mark(publisher) if publisher else "",
+        "by": publisher if publisher in BUILD_SYSTEMS or not publisher else people.mark(publisher),
         "script": _runs_script(manifest),
         "proof": bool(isinstance(proofs, Mapping) and proofs.get("provenance")),
     }
