@@ -1,5 +1,6 @@
 """The bookkeeping must find every loss, and must not cry wolf."""
 
+import time
 from types import SimpleNamespace
 from typing import cast
 
@@ -175,9 +176,25 @@ def test_what_was_never_heard_is_taken_in_by_the_check(box: OneBox, npm: FakeNpm
     first = programs.check(cast("Services", services), hours=24)
     assert (first.lost, [u.package for u in first.never_heard]) == (2, ["never-seen"])
     box.run(0)
+    assert box.records.packages["never-seen"]["rev"] == 5
+    assert "never-seen" in {u.package for page in box.raw.pages() for u in page}
     second = programs.check(cast("Services", services), hours=24)
     assert (second.lost, second.never_heard) == (1, [])
     assert box.ledger.reports("books", 1)[0]["behind_npm"] == [("a", 5, 0)]
+
+
+def test_requests_are_added_up_once(box: OneBox, monkeypatch: pytest.MonkeyPatch) -> None:
+    """While the program runs, and what is left at the end. npm has a limit for the total."""
+    monkeypatch.setattr(programs, "COUNT_EVERY", 0.01)
+    pace, today = Pace(1_000), int(START // DAY)
+    services = SimpleNamespace(**vars(box), public_npm=SimpleNamespace(pace=pace))
+    with programs.counting(cast("Services", services)):
+        for _ in range(30):
+            pace.wait()
+        while not box.ledger.totals["npm", today]:
+            time.sleep(0.01)
+        pace.wait()
+    assert box.ledger.added_up("npm", 0) == {today: 31}
 
 
 def test_a_feed_that_has_nothing_to_show_does_not_hold_up_the_check(

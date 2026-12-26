@@ -247,6 +247,8 @@ def test_a_worker_can_die_at_any_step(
     named = [c["kind"] for c in held(box)["changes"]]
     assert named == ["woke_up", "new_publisher"]  # each of them once
     assert box.queue.next_at() is None
+    stored_before = where in STEPS[2:] or (where, when) == ("records.save", "after")
+    assert len(npm.asked) == (2 if stored_before else 3)  # what is stored is not asked for again
 
 
 def test_an_update_that_kills_every_worker_is_parked(
@@ -412,6 +414,28 @@ def test_an_update_put_back_by_hand_starts_counting_again(
     box.run(START + 60)
     box.ledger.reopen(line(box).update, clock.now())
     assert (line(box).times("missing"), line(box).reason) == (0, "")
+
+
+def test_one_bad_update_does_not_stop_the_others(
+    box: OneBox, npm: FakeNpm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The loop itself, with threads. Everything else here hands the jobs over one by one."""
+    stop: list[bool] = []
+    updates = [npm.change(pad(5) | {"_id": f"p{n}", "name": f"p{n}"}, START) for n in range(20)]
+    box.queue.put(updates, 0)
+    save, lock = box.records.save, threading.Lock()
+
+    def picky(record: Record, expected_rev: int | None) -> bool:
+        if record["_id"] == "p7":
+            raise ValueError("not this one")
+        with lock:
+            stop.extend([True] * (len(box.records.packages) == 18))  # this one is the nineteenth
+            return save(record, expected_rev)
+
+    monkeypatch.setattr(box.records, "save", picky)
+    work(box.worker(), stop, at_once=4)
+    assert set(box.records.packages) == {f"p{n}" for n in range(20) if n != 7}
+    assert line(box, "p7").log[-1][1] == "our side failed: ValueError"
 
 
 def test_a_queue_that_hiccups_does_not_cost_a_thread(
