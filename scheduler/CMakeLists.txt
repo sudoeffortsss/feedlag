@@ -20,9 +20,11 @@ find_package(Threads REQUIRED)
 find_package(ZLIB REQUIRED)
 find_package(gRPC REQUIRED CONFIG)  # brings protobuf and absl
 
-# Our own warnings, on our own code only.
+# Our own warnings, on our own code only. Naming some fields of a struct and leaving the others at
+# their defaults is what we want, so no warning about that.
 add_library(strict INTERFACE)
-target_compile_options(strict INTERFACE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror)
+target_compile_options(strict INTERFACE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror
+                                        -Wno-missing-field-initializers)
 
 # Everything except the network.
 add_library(core src/change.cc src/table.cc src/journal.cc src/loop.cc)
@@ -31,12 +33,14 @@ target_link_libraries(core PUBLIC absl::btree absl::flat_hash_set absl::hash Thr
                            PRIVATE ZLIB::ZLIB strict)
 
 # The messages, generated from the .proto file.
+find_program(PROTOC protoc REQUIRED)
+find_program(GRPC_CPP_PLUGIN grpc_cpp_plugin REQUIRED)
 set(API ${CMAKE_CURRENT_BINARY_DIR}/api)
 file(MAKE_DIRECTORY ${API})
 add_custom_command(
   OUTPUT ${API}/scheduler.pb.cc ${API}/scheduler.pb.h ${API}/scheduler.grpc.pb.cc ${API}/scheduler.grpc.pb.h
-  COMMAND protobuf::protoc -I ${CMAKE_CURRENT_SOURCE_DIR}/proto --cpp_out=${API} --grpc_out=${API}
-          --plugin=protoc-gen-grpc=$<TARGET_FILE:gRPC::grpc_cpp_plugin> scheduler.proto
+  COMMAND ${PROTOC} -I ${CMAKE_CURRENT_SOURCE_DIR}/proto --cpp_out=${API} --grpc_out=${API}
+          --plugin=protoc-gen-grpc=${GRPC_CPP_PLUGIN} scheduler.proto
   DEPENDS proto/scheduler.proto)
 add_library(api ${API}/scheduler.pb.cc ${API}/scheduler.grpc.pb.cc)
 target_include_directories(api SYSTEM PUBLIC ${API})
