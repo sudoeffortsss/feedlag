@@ -15,4 +15,16 @@ const char* __tsan_default_suppressions() {
 }
 
 // The end-to-end tests do not read what the scheduler prints. They do notice when it is gone.
-const char* __tsan_default_options() { return "halt_on_error=1"; }
+//
+// To see that one of the lines above applies, the checker needs the name of the function. On a Mac
+// it asks another program for it, atos, and the scheduler stands still until that has answered.
+// That took up to six seconds. An empty path means: look it up in here. That gives no line numbers,
+// which TSAN_OPTIONS=external_symbolizer_path=/usr/bin/atos brings back when there is something to
+// find.
+const char* __tsan_default_options() {
+#ifdef __APPLE__
+  return "halt_on_error=1 external_symbolizer_path=''";
+#else
+  return "halt_on_error=1";
+#endif
+}
