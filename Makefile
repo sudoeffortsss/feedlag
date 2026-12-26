@@ -66,8 +66,8 @@ infra:
 workflows:
 	actionlint
 
-# Releases on the real control plane of Kubernetes. Needs kwok and six minutes, so it is not part of
-# `ci`. GitHub does this one and the next with every push.
+# Releases on the real control plane of Kubernetes. Needs kwok, kubectl and six minutes, so it is not
+# part of `ci`. GitHub does this one and the next with every push.
 cluster:
 	$(PY) -m pytest release/try_on_kubernetes.py
 
