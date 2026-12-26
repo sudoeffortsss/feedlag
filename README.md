@@ -136,9 +136,15 @@ packages over.
   repository looks the same as before.
 - There is one poller. If its machine dies, nothing is lost, but nothing new is heard until another
   one starts.
+- On a working day npm is faster than we are. With two requests a second we fetch at most 1.75
+  documents in that time. On Tuesday, December 22, from four in the morning to five in the afternoon
+  in New York, 2.1 updates a second came in, worked out from the numbers in the feed. Then they pile
+  up until the evening. None is lost, but the alarm for overdue ones rings. `--per-second 3` would be
+  enough for such a day. npm draws the line at five million requests a month, 1.9 a second on
+  average.
 - Catching up takes long. The feed names a package only once, so after a missed day 52,000 packages
-  wait to be fetched. Meanwhile 1.5 updates a second keep coming, and we fetch at most 1.75. That
-  makes two days of catching up for one day missed. We have worked that out and not tried it.
+  wait to be fetched. Meanwhile new updates keep coming, 1.5 a second on average. That makes two days
+  of catching up for one day missed. We have worked that out and not tried it.
 - `feedlag local` never throws anything away. That night its folder grew by 43 MB an hour.
 - It has run on a laptop, not on AWS yet. The files for it are here and have been tried against a
   stand-in.
