@@ -86,7 +86,8 @@ def cut_down(document: dict[str, Any], alias: Aliases, start: float) -> dict[str
 
 def record(path: Path, minutes: float) -> None:
     npm, alias, lock = PublicNpm(), Aliases(), threading.Lock()
-    start, seen, asked = time.time(), set[tuple[str, int]](), 0
+    start, seen = time.time(), set[tuple[str, int]]()
+    asked = looks = updates = 0
     place = npm.head()
     timers: list[threading.Timer] = []
 
@@ -121,7 +122,7 @@ def record(path: Path, minutes: float) -> None:
                 timer.start()
 
         def look(until: float) -> None:
-            nonlocal place
+            nonlocal place, looks, updates
             while time.time() < until:
                 began = time.time()
                 try:
@@ -134,13 +135,16 @@ def record(path: Path, minutes: float) -> None:
                     continue
                 t = round(began - start, 2)
                 for u in page.updates:
-                    if (u.package, u.rev) not in seen and (seen or u.seq > place):
-                        seen.add((u.package, u.rev))
+                    if (u.package, u.rev) in seen:
+                        continue
+                    seen.add((u.package, u.rev))
+                    if looks or u.seq > place:  # the first look only shows what was there before
                         write(
                             k="line", t=t, seq=u.seq, package=u.package, rev=u.rev, gone=u.deleted
                         )
                         pool.submit(ask, u, None, 1)
-                place = max(place, page.last_seq)
+                        updates += 1
+                place, looks = max(place, page.last_seq), looks + 1
                 time.sleep(max(0.0, 15 - (time.time() - began)))
 
         write(k="start", at=round(start, 1), seq=place)
@@ -148,7 +152,7 @@ def record(path: Path, minutes: float) -> None:
         while any(t.is_alive() for t in timers):  # let the slow ones finish
             timers[:] = [t for t in timers if t.is_alive()]
             time.sleep(5)
-    print(json.dumps({"minutes": minutes, "updates": len(seen), "questions": asked}))
+    print(json.dumps({"minutes": minutes, "updates": updates, "questions": asked}))
 
 
 class TapeNpm:

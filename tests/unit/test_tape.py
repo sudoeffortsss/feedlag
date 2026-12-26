@@ -1,0 +1,80 @@
+"""The recorder: what goes on a tape, and that nobody's name does."""
+
+import gzip
+from pathlib import Path
+from typing import Any
+
+import orjson
+import pytest
+
+from feedlag.adapters.memory import JumpClock
+from feedlag.ports import Page, Reply, Update
+from tests.fakes.npm import DAY, FakeNpm, document, manifest
+from tools import tape
+
+START = 1_800_000_000.0
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> JumpClock:
+    clock = JumpClock(START)
+    monkeypatch.setattr(tape.time, "time", clock.now)
+    monkeypatch.setattr(tape.time, "sleep", clock.sleep)
+    return clock
+
+
+def recorded(npm: FakeNpm, path: Path, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    monkeypatch.setattr(tape, "PublicNpm", lambda: npm)
+    monkeypatch.setattr(tape, "ASK_AGAIN", {})  # its timers run on real time
+    tape.record(path, minutes=2)
+    with gzip.open(path, "rb") as lines:
+        return [orjson.loads(line) for line in lines]
+
+
+def test_only_what_happened_during_the_recording(
+    clock: JumpClock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    npm = FakeNpm(clock)
+    for n in range(5):  # npm shows these as well, and they are older than the recording
+        npm.change(document(f"before-{n}", 3, {"1.0.0": (DAY, manifest())}), START - 60)
+    npm.change(document("during", 3, {"1.0.0": (DAY, manifest())}), START + 40)
+    npm.change(document("late", 3, {"1.0.0": (DAY, manifest())}), START + 41, shown_after=30)
+    npm.change(document("quick", 3, {"1.0.0": (DAY, manifest())}), START + 42)
+    lines = [x for x in recorded(npm, tmp_path / "t.gz", monkeypatch) if x["k"] == "line"]
+    assert [(x["package"], x["t"]) for x in lines] == [("during", 45), ("quick", 45), ("late", 75)]
+
+
+def test_no_name_or_address_on_the_tape(
+    clock: JumpClock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    npm = FakeNpm(clock)
+    npm.change(document("first", 1, {}), START - 60)
+    made = {"1.0.0": (DAY, manifest("zelda")), "1.1.0": (DAY + 1, manifest("yorick"))}
+    npm.change(document("p", 3, made, owners=("zelda", "yorick")), START + 20)
+    path = tmp_path / "t.gz"
+    [copy] = [x for x in recorded(npm, path, monkeypatch) if x["k"] == "copy"]
+    assert not [s for s in (b"zelda", b"yorick", b"@") if s in gzip.decompress(path.read_bytes())]
+    assert copy["doc"]["versions"]["1.0.0"]["_npmUser"] == copy["doc"]["maintainers"][0]
+
+
+def test_playing_a_tape_gives_back_what_was_recorded(tmp_path: Path) -> None:
+    path, doc = tmp_path / "t.gz", {"_id": "p", "_rev": "5-a", "name": "p"}
+    lines = [
+        {"k": "start", "at": START, "seq": 100},
+        {"k": "line", "t": 10, "seq": 103, "package": "p", "rev": 5, "gone": False},
+        {"k": "copy", "t": 11, "package": "p", "doc": {**doc, "_rev": "4-a"}},
+        {"k": "copy", "t": 15, "package": "p", "doc": doc},
+        {"k": "copy", "t": 40, "package": "p", "doc": None},
+    ]
+    path.write_bytes(gzip.compress(b"\n".join(orjson.dumps(x) for x in lines)))
+    clock = JumpClock(START)
+    npm = tape.TapeNpm(path, clock, START)
+
+    def at(t: float) -> tuple[Page, Reply]:
+        clock.time = START + t
+        return npm.page(100, 10), npm.document("p")
+
+    assert at(5) == (Page([], 100), Reply(200, orjson.dumps({**doc, "_rev": "4-a"})))
+    assert at(12)[0].updates == [Update("p", 5, 103, False, START + 12)]
+    assert orjson.loads(at(20)[1].body) == doc
+    assert at(41)[1] == Reply(404)
