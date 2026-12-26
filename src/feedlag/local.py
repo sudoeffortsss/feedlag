@@ -171,7 +171,7 @@ def _write_private(path: Path, text: str) -> None:
 
 def _wait_for(port: int) -> None:
     """If the last starter was killed, its page has the port until it notices, a second or two."""
-    give_up = time.monotonic() + PORT_PATIENCE
+    give_up, said = time.monotonic() + PORT_PATIENCE, False
     while True:
         with socket.socket() as s:
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -180,8 +180,10 @@ def _wait_for(port: int) -> None:
                 return
             except OSError:
                 if time.monotonic() > give_up:
-                    said = f"port {port} is taken, choose another one with --port"
-                    raise SystemExit(said) from None
+                    raise SystemExit(f"port {port} is taken, choose one with --port") from None
+        if not said:
+            print(f"port {port} is taken, waiting {PORT_PATIENCE:.0f} s for it", flush=True)
+            said = True
         time.sleep(0.2)
 
 

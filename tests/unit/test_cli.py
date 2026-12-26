@@ -170,13 +170,15 @@ def test_a_database_that_hangs_up_on_us(tmp_path: Path, monkeypatch: pytest.Monk
     assert asked.count("replSetReconfig") == 2
 
 
-def test_a_port_that_is_free_in_a_moment() -> None:
+def test_a_port_that_is_free_in_a_moment(capsys: pytest.CaptureFixture[str]) -> None:
     """After a kill -9 the old page is still there for a second or two."""
     other = socket.socket()
     other.bind(("127.0.0.1", 0))
     other.listen()
     threading.Timer(0.5, other.close).start()
-    local._wait_for(other.getsockname()[1])
+    port = other.getsockname()[1]
+    local._wait_for(port)
+    assert capsys.readouterr().out == f"port {port} is taken, waiting 10 s for it\n"
 
 
 def test_a_taken_port_is_said_before_anything_starts(
