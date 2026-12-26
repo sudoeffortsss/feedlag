@@ -10,7 +10,7 @@ spare ones that AWS may take back at any moment, so this happens.
 | `worker.yaml` | three workers | a Deployment, because a StatefulSet does not replace a pod whose machine has vanished |
 | `check.yaml` | once a day, both books against npm | no second attempt: a failure is something a person has to see |
 | `prometheus.yaml` | the numbers and the alarms | it asks Kubernetes which pods exist, so a replaced worker needs no new settings |
-| `put.sh` | puts all of it on a cluster | never changes which version runs; `release/roll.py` does that, one worker first |
+| `put.sh` | puts all of it on a cluster | never changes which version runs; `release/roll.py` does that for all programs together, one worker first |
 
 A machine that stops answering is given up after about 70 seconds: 40 to 50 until Kubernetes notices,
 and then the 30 in these files instead of the usual five minutes. The updates its worker had in its

@@ -5,7 +5,7 @@
 #   k8s/put.sh                                        later, everything gets the workers' version
 #
 # A new version does not go out with this. That is what release/roll.py is for: it moves one worker
-# first and watches it. Once it is done, this brings the poller and the daily check along.
+# first and watches it, then everything else, and takes all of it back if something is wrong.
 set -euo pipefail
 cd "$(dirname "$0")"
 kubectl=${KUBECTL:-kubectl}
