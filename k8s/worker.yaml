@@ -52,7 +52,7 @@ spec:
       containers:
         - name: worker
           image: feedlag
-          command: [feedlag, work]
+          args: [work]
           envFrom:
             - configMapRef: {name: feedlag}
             - secretRef: {name: feedlag}

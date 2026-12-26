@@ -30,7 +30,7 @@ spec:
           containers:
             - name: check
               image: feedlag
-              command: [feedlag, check, --hours, "26"]
+              args: [check, --hours, "26"]
               envFrom:
                 - configMapRef: {name: feedlag}
                 - secretRef: {name: feedlag}

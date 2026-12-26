@@ -39,7 +39,7 @@ spec:
       containers:
         - name: poller
           image: feedlag
-          command: [feedlag, poll]
+          args: [poll]
           envFrom:
             - configMapRef: {name: feedlag}
             - secretRef: {name: feedlag}
