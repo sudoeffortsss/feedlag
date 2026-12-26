@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>feedlag: every npm update, none lost</title>
+<style>
+:root {
+  color-scheme: dark;
+  --page: #111; --card: #191919; --line: #2c2c2c; --ink: #efefef; --soft: #a4a4a4;
+  --blue: #338ced; --orange: #e76624; --good: #0aac23; --bad: #dc3c3d;
+}
+* { box-sizing: border-box; margin: 0 }
+body { background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, sans-serif; padding: 32px 20px 64px }
+main { max-width: 1040px; margin: auto; display: grid; gap: 28px }
+h1 { font-size: 26px; letter-spacing: -.01em }
+h2 { font-size: 16px; font-weight: 600; margin-bottom: 4px }
+p { max-width: 68ch }
+.soft, th, .axis { color: var(--soft) }
+.small { font-size: 13px }
+.state { display: flex; gap: 8px; align-items: center; margin-top: 10px }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--soft); flex: none }
+.dot.good { background: var(--good) } .dot.bad { background: var(--bad); border-radius: 2px }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(225px, 1fr)); gap: 12px }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 12px }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; min-width: 0 }
+.big { font-size: 34px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums }
+.meter { height: 4px; background: var(--line); border-radius: 2px; margin-top: 10px; overflow: hidden }
+.meter i { display: block; height: 100%; background: var(--blue) }
+.chart { position: relative; margin-top: 10px }
+svg { display: block; width: 100%; height: 170px; overflow: visible }
+.axis { font-size: 11px; fill: var(--soft) }
+.tip { position: absolute; top: 0; pointer-events: none; background: #262626; border: 1px solid #3a3a3a; border-radius: 6px; padding: 5px 9px; font-size: 12px; white-space: nowrap; display: none }
+.bars { display: grid; grid-template-columns: minmax(0, max-content) 1fr max-content; gap: 8px 12px; align-items: center; margin-top: 10px }
+.bars i { display: block; height: 12px; background: var(--blue); border-radius: 0 4px 4px 0; min-width: 2px }
+.scroll { overflow-x: auto; margin-top: 8px }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums }
+th { text-align: left; font-weight: 500; font-size: 13px }
+th, td { padding: 6px 14px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top }
+tr:last-child td { border-bottom: 0 }
+.number { text-align: right }
+button.name { background: none; border: 0; padding: 0; font: inherit; color: var(--blue); cursor: pointer; text-align: left; overflow-wrap: anywhere }
+button.name:hover { text-decoration: underline }
+form { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap }
+input { flex: 1 1 220px; background: var(--page); color: var(--ink); border: 1px solid #444; border-radius: 6px; padding: 8px 10px; font: inherit }
+form button { background: var(--blue); color: #fff; border: 0; border-radius: 6px; padding: 8px 16px; font: inherit; font-weight: 600; cursor: pointer }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
+.step { display: grid; grid-template-columns: 92px 1fr; gap: 12px; padding: 3px 0 3px 12px; border-left: 2px solid var(--line) }
+.update { margin-top: 14px }
+</style>
+<main>
+  <header>
+    <h1>feedlag</h1>
+    <p>Every update to the public npm registry, written down without losing one. npm announces a change before the details are ready, so this waits until they are.</p>
+    <p class="state" role="status"><span class="dot" id="dot"></span><span id="state">Loading</span></p>
+  </header>
+
+  <section class="tiles" aria-label="The numbers that matter">
+    <div class="card"><h2>Lost</h2><div class="big" id="lost">–</div><div class="soft small" id="lost-of"></div></div>
+    <div class="card"><h2>Not finished yet</h2><div class="big" id="open">–</div><div class="soft small" id="open-of"></div></div>
+    <div class="card"><h2>Updates heard</h2><div class="big" id="seen">–</div><div class="soft small" id="seen-of"></div></div>
+    <div class="card"><h2>Requests to npm</h2><div class="big" id="asked">–</div><div class="soft small" id="asked-of"></div><div class="meter"><i id="asked-meter" style="width:0"></i></div></div>
+  </section>
+
+  <section class="two">
+    <div class="card"><h2>Updates heard per minute</h2><div class="chart" id="heard"></div></div>
+    <div class="card"><h2>Updates not finished yet</h2><div class="chart" id="unfinished"></div></div>
+  </section>
+
+  <section class="card">
+    <h2>Why they are not finished</h2>
+    <p class="soft small">Waiting is the job here: a brand new package takes minutes to appear on npm's shelf. What must not happen is that its time comes and nobody looks.</p>
+    <div class="bars" id="why"></div>
+  </section>
+
+  <section class="card">
+    <h2>Compared with npm</h2>
+    <p class="soft small">Once an hour the same stretch of the feed is read again, and every package in it is compared with what is stored here. The last ten minutes are left out, because lines can still turn up late.</p>
+    <div class="scroll"><table id="checks"></table></div>
+  </section>
+
+  <section class="card">
+    <h2>Broken on purpose</h2>
+    <p class="soft small">Programs get killed, frozen and cut off while updates come in. Then everything is compared again.</p>
+    <div class="scroll"><table id="drills"></table></div>
+  </section>
+
+  <section class="card" id="follow">
+    <h2>Follow one package</h2>
+    <p class="soft small">Every step of every update: when it was heard, what npm answered each time, when it was written down.</p>
+    <form><input name="name" aria-label="Package name" placeholder="left-pad" autocomplete="off" spellcheck="false" maxlength="214"><button>Show</button></form>
+    <div id="story"></div>
+  </section>
+
+  <section class="two">
+    <div class="card"><h2>Changes found last</h2><div class="scroll"><table id="changes"></table></div></div>
+    <div class="card"><h2>Set aside for a person</h2><p class="soft small">npm never gave a usable answer. Each one says why, and one command puts it back.</p><div class="scroll"><table id="aside"></table></div></div>
+  </section>
+</main>
+<script>
+'use strict'
+const $ = id => document.getElementById(id)
+// Names come from npm, so nothing here is ever put into the page as HTML.
+const el = (tag, text, more) => Object.assign(document.createElement(tag), { textContent: text ?? '' }, more)
+const count = n => Number(n).toLocaleString('en-US')
+const plural = (n, one) => `${count(n)} ${one}${n === 1 ? '' : 's'}`
+const lasted = s => {
+  s = Math.max(0, Math.round(s))
+  if (s < 90) return `${s} s`
+  if (s < 5400) return `${Math.floor(s / 60)} min${s % 60 && s < 600 ? ` ${s % 60} s` : ''}`
+  if (s < 172800) return `${Math.floor(s / 3600)} h${Math.floor(s % 3600 / 60) ? ` ${Math.floor(s % 3600 / 60)} min` : ''}`
+  return `${Math.floor(s / 86400)} days`
+}
+const clock = t => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+const day = t => new Date(t * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' })
+const when = t => el('time', `${day(t)}, ${clock(t)}`, { title: new Date(t * 1000).toISOString() })
+
+const CHANGES = {
+  woke_up: 'published again after a year or more of silence',
+  install_script_added: 'a new version runs a script on install',
+  new_publisher: 'published by an account that never did before',
+  owners_changed: 'the list of owners changed',
+  version_removed: 'a version disappeared',
+  package_removed: 'taken down',
+  package_returned: 'back after being taken down',
+}
+const change = c => (CHANGES[c.kind] ?? c.kind) + (c.version ? ` (${c.version})` : '')
+
+function table(id, head, rows, none) {
+  const t = $(id)
+  if (!rows.length) return t.replaceChildren(el('caption', none, { className: 'soft small', style: 'text-align:left' }))
+  const top = el('tr')
+  top.append(...head.map(([name, number]) => el('th', name, { scope: 'col', className: number ? 'number' : '' })))
+  const body = rows.map(cells => {
+    const row = el('tr')
+    row.append(...cells.map((c, i) => {
+      const cell = el('td', '', { className: head[i][1] ? 'number' : '' })
+      cell.append(c)
+      return cell
+    }))
+    return row
+  })
+  t.replaceChildren(top, ...body)
+}
+
+const named = name => el('button', name, { type: 'button', className: 'name', onclick: () => follow(name) })
+
+// One line over time. A minute nobody wrote down stays a gap.
+function chart(id, points, color, unit) {
+  const box = $(id)
+  if (points.length < 2) return box.replaceChildren(el('p', 'The first dots appear after two minutes.', { className: 'soft small' }))
+  const W = 600, H = 170, L = 34, B = 20, SVG = 'http://www.w3.org/2000/svg'
+  const make = (tag, attributes, text) => {
+    const made = document.createElementNS(SVG, tag)
+    for (const [k, v] of Object.entries(attributes)) made.setAttribute(k, v)
+    if (text !== undefined) made.textContent = text
+    return made
+  }
+  const from = points[0].t, to = points.at(-1).t, top = Math.max(...points.map(p => p.v), 1)
+  const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1e3, 2e3, 5e3, 1e4, 1e5].find(s => top / s <= 4) ?? top
+  const ceiling = Math.ceil(top / step) * step
+  const x = t => L + (t - from) / (to - from) * (W - L), y = v => (H - B) * (1 - v / ceiling) + 4
+  const svg = make('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': `${unit}, from ${clock(from)} to ${clock(to)}` })
+  const marks = el('div', '', { style: 'position:absolute;inset:0;pointer-events:none' })
+  const label = (text, left, topAt, shift) => marks.append(el('span', text, { className: 'axis', style: `position:absolute;left:${left}%;top:${topAt}px;transform:translate(${shift})` }))
+  for (let v = 0; v <= ceiling; v += step) {
+    svg.append(make('line', { x1: L, x2: W, y1: y(v), y2: y(v), stroke: '#2c2c2c', 'vector-effect': 'non-scaling-stroke' }))
+    label(count(v), L / W * 100 - 1, y(v), '-100%,-50%')
+  }
+  for (const share of [0, .5, 1]) label(clock(from + (to - from) * share), (L + (W - L) * share) / W * 100, H - 12, share === 0 ? '0' : share === 1 ? '-100%' : '-50%')
+  const usual = points.length > 2 ? [...points.slice(1).map((p, i) => p.t - points[i].t)].sort((a, b) => a - b)[points.length >> 1] : 60
+  const path = points.map((p, i) => `${i && p.t - points[i - 1].t < usual * 3 ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join('')
+  svg.append(make('path', { d: path, fill: 'none', stroke: color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', 'vector-effect': 'non-scaling-stroke' }))
+  const hair = make('line', { y1: 4, y2: H - B + 4, stroke: '#777', 'vector-effect': 'non-scaling-stroke', visibility: 'hidden' })
+  svg.append(hair)
+  const tip = el('div', '', { className: 'tip' })
+  const away = () => { hair.setAttribute('visibility', 'hidden'); tip.style.display = 'none' }
+  svg.onpointerleave = away
+  svg.onpointermove = e => {
+    const r = svg.getBoundingClientRect(), t = from + ((e.clientX - r.left) / r.width * W - L) / (W - L) * (to - from)
+    const p = points.reduce((a, b) => Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a)
+    hair.setAttribute('x1', x(p.t)); hair.setAttribute('x2', x(p.t)); hair.setAttribute('visibility', 'visible')
+    tip.textContent = `${clock(p.t)}  ${count(Math.round(p.v * 10) / 10)} ${unit}`
+    const left = x(p.t) / W * 100
+    Object.assign(tip.style, { display: 'block', left: `${left}%`, transform: left > 60 ? 'translateX(calc(-100% - 8px))' : 'translateX(8px)' })
+  }
+  box.replaceChildren(svg, marks, tip)
+}
+
+// At most 150 dots: longer stretches are put together, never cut off.
+function dots(minutes, value) {
+  const size = Math.max(1, Math.ceil(minutes.length / 150)), out = []
+  for (let i = 0; i < minutes.length; i += size) {
+    const some = minutes.slice(i, i + size), v = value(some, minutes[i - 1])
+    if (v !== null) out.push({ t: some.at(-1)[0], v })
+  }
+  return out
+}
+
+let last = null
+function show(s) {
+  last = s
+  const fresh = s.read_at !== null && s.at - s.read_at < 120
+  $('dot').className = `dot ${fresh ? 'good' : 'bad'}`
+  $('state').textContent = s.read_at === null ? 'Not started yet' : fresh
+    ? `Running. The feed was read ${lasted(s.at - s.read_at)} ago.`
+    : `Something is wrong: the feed was last read ${lasted(s.at - s.read_at)} ago.`
+
+  const check = s.checks[0]
+  $('lost').textContent = check ? count(check.lost) : '–'
+  $('lost').style.color = check?.lost ? 'var(--bad)' : ''
+  $('lost-of').textContent = check ? `of ${plural(check.seen, 'update')} compared with npm ${lasted(s.at - check.at)} ago` : 'the first comparison is still to come'
+  $('open').textContent = count(s.open)
+  $('open-of').textContent = !s.open ? 'nothing is waiting' : `the oldest for ${lasted(s.oldest)}; ${s.overdue > 5 ? `one is overdue by ${lasted(s.overdue)}` : 'none is overdue'}`
+  $('seen').textContent = count(s.seen)
+  $('seen-of').replaceChildren(...(s.watching_since ? ['since ', when(s.watching_since)] : []))
+  $('asked').textContent = count(s.npm_requests)
+  $('asked-of').textContent = `in 30 days; npm draws the line at ${count(s.npm_limit)}`
+  $('asked-meter').style.width = `${Math.min(100, s.npm_requests / s.npm_limit * 100)}%`
+
+  const m = s.minutes
+  chart('heard', dots(m, (some, before) => {
+    const start = before ?? some[0], end = some.at(-1), minutes = (end[0] - start[0]) / 60
+    return minutes > 0 ? Math.max(0, end[1] - start[1]) / minutes : null
+  }), 'var(--blue)', 'updates a minute')
+  chart('unfinished', dots(m, some => Math.max(...some.map(x => x[2]))), 'var(--orange)', 'not finished')
+
+  const most = Math.max(...s.why.map(w => w[1]), 1)
+  $('why').replaceChildren(...s.why.length ? s.why.flatMap(([reason, n]) => {
+    const bar = el('div'); bar.append(el('i', '', { style: `width:${n / most * 100}%` }))
+    return [el('span', reason), bar, el('span', count(n))]
+  }) : [el('span', 'Nothing is waiting right now.', { className: 'soft' })])
+
+  table('checks', [['When'], ['Updates', 1], ['Lost', 1], ['Set aside', 1], ['Not finished then', 1], ['Packages compared', 1]],
+    s.checks.map(c => [when(c.at), count(c.seen), count(c.lost), count(c.parked), count(c.still_open), count(c.checked_with_npm)]),
+    'The first comparison comes a quarter of an hour after the start.')
+  table('drills', [['When'], ['What'], ['Back after', 1], ['Lost', 1]],
+    s.drills.map(d => [when(d.at), d.what, d.recovered_in === null ? 'never' : lasted(d.recovered_in), `${count(d.lost)} of ${count(d.updates)}`]),
+    'Nothing has been broken here yet.')
+  table('changes', [['When'], ['Package'], ['What']], s.changes.map(c => [when(c.at), named(c.package), change(c)]), 'Nothing found yet.')
+  table('aside', [['Heard'], ['Package'], ['Why']], s.set_aside.map(p => [when(p.seen_at), named(p.package), p.why]), 'Nothing is set aside.')
+}
+
+async function follow(name) {
+  document.querySelector('form').elements.name.value = name
+  $('follow').scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const box = $('story')
+  try {
+    const got = await fetch(`package.json?name=${encodeURIComponent(name)}`)
+    if (!got.ok) throw 0
+    const { record, changes, updates } = await got.json()
+    if (!record && !updates.length) return box.replaceChildren(el('p', `No update of ${name} since this started.`, { className: 'update soft' }))
+    const parts = []
+    if (record) parts.push(el('p', `Held at revision ${record.rev}` + (record.gone_at ? ', taken down' : record.latest ? `, latest version ${record.latest}, ${plural(record.versions, 'version')}` : ''), { className: 'update' }))
+    for (const c of changes.reverse()) { const p = el('p', '', { className: 'small soft' }); p.append(when(c.at), ' ', change(c)); parts.push(p) }
+    for (const u of updates.reverse()) {
+      const box = el('div', '', { className: 'update' })
+      box.append(el('div', `Revision ${u.rev}: ${u.state}`))
+      for (const [t, event] of u.log) {
+        const step = el('div', '', { className: 'step small', title: new Date(t * 1000).toISOString() })
+        step.append(el('span', t === u.log[0][0] ? `${day(t)}, ${clock(t)}` : `+ ${lasted(t - u.log[0][0])}`, { className: 'soft' }), el('span', event))
+        box.append(step)
+      }
+      parts.push(box)
+    }
+    box.replaceChildren(...parts)
+  } catch { box.replaceChildren(el('p', 'That did not work. Try again in a moment.', { className: 'update soft' })) }
+}
+document.querySelector('form').onsubmit = e => { e.preventDefault(); const name = e.target.elements.name.value.trim(); if (name) follow(name) }
+
+async function refresh() {
+  try {
+    const got = await fetch('status.json')
+    if (!got.ok) throw 0
+    show(await got.json())
+  } catch {
+    $('dot').className = 'dot bad'
+    $('state').textContent = last ? `This page cannot reach the program. The numbers are from ${clock(last.at)}.` : 'This page cannot reach the program.'
+  }
+  setTimeout(refresh, document.hidden ? 60000 : 15000)
+}
+refresh()
+</script>
+</html>

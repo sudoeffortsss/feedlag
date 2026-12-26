@@ -54,6 +54,7 @@ class Settings:
     speed: float = 1.0  # drills run the clock faster: every wait is divided by this
     hold: int = 180  # seconds until the queue gives an update to somebody else
     metrics_port: int = 0  # 0 means: do not serve them
+    status_port: int = 8080
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> Settings:
@@ -79,6 +80,7 @@ class Settings:
             speed=float(got.get("FEEDLAG_SPEED", "1")),
             hold=int(got.get("FEEDLAG_HOLD", "180")),
             metrics_port=int(got.get("FEEDLAG_METRICS_PORT", "0")),
+            status_port=int(got.get("FEEDLAG_STATUS_PORT", "8080")),
         )
 
 
@@ -131,15 +133,18 @@ class Services:
         return MongoRecords(self.settings.mongo_uri)
 
     @cached_property
-    def npm(self) -> Npm:
+    def public_npm(self) -> PublicNpm:
         s = self.settings
-        npm = PublicNpm(s.feed, s.documents, per_second=s.per_second)
-        if s.queue_url.startswith(SCHEDULER):
+        return PublicNpm(s.feed, s.documents, per_second=s.per_second)
+
+    @cached_property
+    def npm(self) -> Npm:
+        if self.settings.queue_url.startswith(SCHEDULER):
             from .adapters.scheduler import PoliteNpm, SchedulerQueue
 
             assert isinstance(self.queue, SchedulerQueue)
-            return PoliteNpm(npm, self.queue)
-        return npm
+            return PoliteNpm(self.public_npm, self.queue)
+        return self.public_npm
 
     @cached_property
     def people(self) -> People:

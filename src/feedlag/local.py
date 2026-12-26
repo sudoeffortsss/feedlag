@@ -8,6 +8,7 @@ itself is killed, the others notice and stop on their own.
 
 from __future__ import annotations
 
+import fcntl
 import os
 import secrets
 import shutil
@@ -27,6 +28,7 @@ from pymongo.errors import OperationFailure
 from .config import DISK
 
 RESTART_AFTER = 1.0
+FIRST_CHECK, CHECK_EVERY = 900.0, 3_600.0
 STARTER = "FEEDLAG_STARTER"  # the process that keeps this one running
 FEED_REQUESTS = 0.25  # of the requests to npm, this many a second are kept for the feed
 
@@ -69,10 +71,16 @@ class Program:
                 self.process.wait()
 
 
-def run(home: Path, stop: Sequence[bool], *, workers: int, per_second: float) -> int:
+def run(home: Path, stop: Sequence[bool], *, workers: int, per_second: float, port: int) -> int:
     home.mkdir(parents=True, exist_ok=True)
+    in_use = (home / "in-use").open("w")  # the lock goes when this process does, however it ends
+    try:
+        fcntl.flock(in_use, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise SystemExit(f"{home} is in use by another feedlag local") from None
     print(f"everything is in {home}, Ctrl-C stops it", flush=True)
     programs: list[Program] = []
+    check: Program | None = None
     try:
         mongo = start_database(home, programs)
         env = environment(home, mongo)
@@ -82,8 +90,16 @@ def run(home: Path, stop: Sequence[bool], *, workers: int, per_second: float) ->
         share = {"FEEDLAG_NPM_PER_SECOND": str((per_second - FEED_REQUESTS) / workers)}
         for n in range(1, workers + 1):
             programs.append(Program(f"worker-{n}", [*ours, "work"], home, env | share))
-        (home / "env").write_text("".join(f"export {k}='{v}'\n" for k, v in env.items()))
+        programs.append(
+            Program("status", [*ours, "status"], home, env | {"FEEDLAG_STATUS_PORT": str(port)})
+        )
+        _write_private(home / "env", "".join(f"export {k}='{v}'\n" for k, v in env.items()))
+        print(f"the status page is at http://127.0.0.1:{port}", flush=True)
+        check_at = time.monotonic() + FIRST_CHECK
         while not stop:
+            if time.monotonic() >= check_at:
+                check = Program("check", [*ours, "check"], home, env | slow)
+                check_at += CHECK_EVERY
             for program in programs:
                 if not program.alive:
                     print(f"{program.alias} ended, starting it again", flush=True)
@@ -91,7 +107,7 @@ def run(home: Path, stop: Sequence[bool], *, workers: int, per_second: float) ->
                     program.start()
             time.sleep(0.5)
     finally:
-        for program in reversed(programs):  # the database last
+        for program in [*([check] if check else []), *reversed(programs)]:  # the database last
             program.stop()
     print("stopped", flush=True)
     return 0
@@ -116,8 +132,7 @@ def environment(home: Path, mongo: str) -> dict[str, str]:
     if not key.exists():
         # People's names are stored as marks made with this key. A new key would make every
         # publisher look like somebody new, so it stays with the data.
-        key.touch(mode=0o600)
-        key.write_text(secrets.token_hex(32))
+        _write_private(key, secrets.token_hex(32))
     return {
         "FEEDLAG_QUEUE_URL": f"{DISK}{home}",
         "FEEDLAG_TABLE": f"{DISK}{home}",
@@ -125,6 +140,12 @@ def environment(home: Path, mongo: str) -> dict[str, str]:
         "FEEDLAG_MONGO_URI": mongo,
         "FEEDLAG_PEOPLE_KEY": key.read_text(),
     }
+
+
+def _write_private(path: Path, text: str) -> None:
+    path.touch(mode=0o600)
+    path.chmod(0o600)
+    path.write_text(text)
 
 
 def start_database(home: Path, programs: list[Program]) -> str:

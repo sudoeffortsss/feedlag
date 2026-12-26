@@ -6,14 +6,53 @@ finishes what it has in its hands, and returns.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import logging
+import threading
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 
-from . import books
+from . import books, status
 from .config import Services
 from .core import waits
 from .poller import TRAIL_EVERY, Poller, follow
 from .ports import State
 from .worker import Worker, work
+
+log = logging.getLogger("feedlag.programs")
+
+COUNT_EVERY = 30.0
+
+
+@contextmanager
+def counting(services: Services) -> Iterator[None]:
+    """Add this program's requests to npm to the day's total, twice a minute.
+
+    npm allows only so many a month, so the total has to outlive every one of our programs.
+    """
+    over, counted = threading.Event(), 0
+
+    def write_down() -> None:
+        nonlocal counted
+        asked = services.public_npm.pace.turns
+        if asked > counted:
+            services.ledger.add_up("npm", int(services.clock.now() // 86_400), asked - counted)
+            counted = asked
+
+    def now_and_then() -> None:
+        while not over.wait(COUNT_EVERY):
+            try:
+                write_down()
+            except Exception:
+                log.exception("the requests are counted again in a moment")
+
+    helper = threading.Thread(target=now_and_then, daemon=True)
+    helper.start()
+    try:
+        yield
+    finally:
+        over.set()
+        helper.join()
+        write_down()
 
 
 def poll(services: Services, stop: Sequence[bool]) -> None:
@@ -29,13 +68,28 @@ def poll(services: Services, stop: Sequence[bool]) -> None:
         trail_every=TRAIL_EVERY / speed,
         first_wait=lambda rev: waits.before_first(rev) / speed,
     )
-    follow(poller, stop)
+    with counting(services):
+        follow(poller, stop)
 
 
 def run_worker(services: Services, stop: Sequence[bool]) -> None:
     worker = make_worker(services, stop)
     if worker is not None:
-        work(worker, stop, at_once=services.settings.threads)
+        with counting(services):
+            work(worker, stop, at_once=services.settings.threads)
+
+
+def serve_status(services: Services, stop: Sequence[bool]) -> None:
+    services.records.make_indexes()
+    page = status.Page(
+        services.ledger,
+        services.queue,
+        services.records,
+        services.clock,
+        services.settings.status_port,
+    )
+    log.info("the page is at http://127.0.0.1:%s", page.http.server_port)
+    status.serve(page, stop)
 
 
 def make_worker(services: Services, stop: Sequence[bool]) -> Worker | None:
@@ -66,10 +120,12 @@ def make_worker(services: Services, stop: Sequence[bool]) -> Worker | None:
 def check(services: Services, *, hours: float) -> books.Report:
     """Compare both books over the last `hours`, and keep the result for the status page."""
     now = services.clock.now()
-    report = books.compare(
-        services.npm, services.ledger, services.records, services.raw, now=now, hours=hours
-    )
-    services.ledger.keep_report("books", now, report.summary())
+    with counting(services):
+        report = books.compare(
+            services.npm, services.ledger, services.records, services.raw, now=now, hours=hours
+        )
+    if report.until > report.since:
+        services.ledger.keep_report("books", now, report.summary())
     return report
 
 

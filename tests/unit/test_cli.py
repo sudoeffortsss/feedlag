@@ -69,6 +69,15 @@ def test_a_missing_setting_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
         cli.main(["parked"])
 
 
+@pytest.mark.parametrize("per_second", ["0.25", "0", "-1"])
+def test_too_few_requests_for_the_feed_alone(
+    per_second: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        cli.main(["local", "--home", str(tmp_path), "--per-second", per_second])
+    assert "must be more than 0.25" in capsys.readouterr().err
+
+
 def test_the_key_for_peoples_marks_is_made_once(tmp_path: Path) -> None:
     """With a new key every publisher would look like somebody new."""
     first, second = (local.environment(tmp_path, "mongodb://x") for _ in range(2))

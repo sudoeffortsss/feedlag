@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from feedlag.local import free_port
+
 from .conftest import MONGOD
 
 
@@ -44,19 +46,26 @@ def start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[], subpr
     def go() -> subprocess.Popen[bytes]:
         (tmp_path / "env").unlink(missing_ok=True)
         command = [sys.executable, "-m", "feedlag.cli", "local", "--home", str(tmp_path)]
+        command += ["--port", str(free_port())]
         started = subprocess.Popen(command, stdout=subprocess.DEVNULL)
         wait_until((tmp_path / "env").exists)
-        wait_until(lambda: len(processes(tmp_path)) == 5)
+        wait_until(lambda: len(processes(tmp_path)) == 6)
         return started
 
     return go
 
 
+@pytest.mark.parametrize("sent", [signal.SIGTERM, signal.SIGHUP], ids=["told", "window closed"])
 def test_nothing_is_left_behind(
-    start: Callable[[], subprocess.Popen[bytes]], tmp_path: Path
+    start: Callable[[], subprocess.Popen[bytes]], tmp_path: Path, sent: signal.Signals
 ) -> None:
     ours = start()
-    ours.send_signal(signal.SIGTERM)
+    assert (tmp_path / "env").stat().st_mode & 0o777 == 0o600  # it has the key for people's marks
+    again = [sys.executable, "-m", "feedlag.cli", "local", "--home", str(tmp_path)]
+    refused = subprocess.run(again, capture_output=True, text=True)
+    assert refused.returncode == 1
+    assert "in use by another feedlag local" in refused.stderr
+    ours.send_signal(sent)
     assert ours.wait(30) == 0
     assert processes(tmp_path) == {}
 

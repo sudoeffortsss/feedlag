@@ -4,6 +4,7 @@
 
   feedlag poll                read the feed
   feedlag work                finish updates
+  feedlag status              serve the page that shows how it is going
   feedlag check               compare everything with npm, and exit with 1 if something is lost
 
   feedlag parked              what was set aside, and why
@@ -31,26 +32,40 @@ from .ports import Entry, State
 
 
 def main(argv: list[str] | None = None) -> int:
-    given = _arguments().parse_args(argv)
+    cli = _arguments()
+    given = cli.parse_args(argv)
+    if given.command == "local" and given.per_second <= local.FEED_REQUESTS:
+        cli.error(
+            f"--per-second must be more than {local.FEED_REQUESTS}: that much is for the feed"
+        )
     logging.basicConfig(
         format="%(asctime)s %(name)s %(message)s", level=logging.INFO, stream=sys.stderr
     )
     stop: list[bool] = []
-    for sent in (signal.SIGTERM, signal.SIGINT):
+    for sent in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):  # the last one: the window closed
         signal.signal(sent, lambda *_: stop.append(True))
 
     if given.command == "local":
         return local.run(
-            given.home.expanduser(), stop, workers=given.workers, per_second=given.per_second
+            given.home.expanduser(),
+            stop,
+            workers=given.workers,
+            per_second=given.per_second,
+            port=given.port,
         )
 
     services = Services(Settings.from_env(), stop)
     match given.command:
-        case "poll" | "work":
+        case "poll" | "work" | "status":
             local.stop_with_the_starter(stop)
-            if services.settings.metrics_port:
+            if services.settings.metrics_port and given.command != "status":  # that one has its own
                 start_http_server(services.settings.metrics_port)
-            (programs.poll if given.command == "poll" else programs.run_worker)(services, stop)
+            run = {
+                "poll": programs.poll,
+                "work": programs.run_worker,
+                "status": programs.serve_status,
+            }[given.command]
+            run(services, stop)
         case "check":
             report = programs.check(services, hours=given.hours)
             if report.until <= report.since:
@@ -91,8 +106,10 @@ def _arguments() -> argparse.ArgumentParser:
     local.add_argument("--home", type=Path, default=Path("~/.feedlag"), help="everything is here")
     local.add_argument("--workers", type=int, default=2)
     local.add_argument("--per-second", type=float, default=2.0, help="requests to npm, in total")
+    local.add_argument("--port", type=int, default=8080, help="where the status page is")
     commands.add_parser("poll")
     commands.add_parser("work")
+    commands.add_parser("status")
     check = commands.add_parser("check")
     check.add_argument("--hours", type=float, default=26.0, help="how far back to look")
     commands.add_parser("parked")
