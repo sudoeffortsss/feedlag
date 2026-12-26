@@ -12,7 +12,7 @@ from statistics import median
 from .breaks import Drill
 from .judge import judge
 from .npm_server import NpmServer
-from .stage import Stage
+from .stage import Setup, Stage
 from .traffic import FastClock, MadeUp
 
 LONGEST_WAIT = 1_800.0  # after the traffic ends; what is not done by then counts as lost
@@ -30,6 +30,7 @@ class Result:
     lost: int
     wrong: int  # recorded, but not what npm says
     parked: int  # set aside, with the reason
+    running: str
     speed: float
     note: str
 
@@ -46,6 +47,7 @@ class Result:
             f"lost {self.lost} of {self.updates}, wrong {self.wrong}, set aside {self.parked}",
         ]
         parts += [self.note] if self.note else []
+        parts += [self.running]
         parts += [f"clock x{self.speed:g}"] if self.speed != 1 else []
         return " | ".join(parts)
 
@@ -56,21 +58,17 @@ class Result:
 def run(
     drill: Drill,
     home: Path,
+    setup: Setup,
     *,
     times: int = 1,
     seconds: float | None = None,
-    speed: float = 1.0,
-    workers: int = 3,
     seed: int = 1,
-    careless: bool = False,
-    aws: bool = False,
 ) -> Result:
-    seconds = drill.seconds if seconds is None else seconds
-    rng, script = random.Random(seed), MadeUp(FastClock(speed), seed=seed)
-    with (
-        NpmServer(script, speed=speed) as npm,
-        Stage(npm, home, workers=workers, speed=speed, careless=careless, aws=aws) as stage,
-    ):
+    seconds = seconds or drill.seconds
+    if seconds is None:
+        seconds = setup.patience + 20
+    rng, script = random.Random(seed), MadeUp(FastClock(setup.speed), seed=seed)
+    with NpmServer(script, speed=setup.speed) as npm, Stage(npm, home, setup) as stage:
         script.play(60 + times * (seconds + 20) + 60)
         stage.wait(60)  # the first updates come due after 20 seconds
         hits = []
@@ -95,7 +93,7 @@ def run(
     notes = Counter(hit.note for hit in hits if hit.note)
     return Result(
         at=hits[0].at,
-        what=what + (" (careless worker)" if careless else ""),
+        what=what,
         caught=len(caught),
         back=drill.back,
         recovered_in=round(max(done), 1) if len(done) == len(took) else None,
@@ -104,6 +102,7 @@ def run(
         lost=len(verdict.lost),
         wrong=len(verdict.wrong),
         parked=verdict.parked,
-        speed=speed,
+        running=str(setup),
+        speed=setup.speed,
         note="; ".join(f"{n} x {note}" if times > 1 else note for note, n in notes.items()),
     )

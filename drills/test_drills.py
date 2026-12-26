@@ -23,6 +23,7 @@ from .breaks import DRILLS
 from .drill import run
 from .judge import Verdict, judge
 from .npm_server import NpmServer
+from .stage import Setup
 from .traffic import MadeUp
 
 START = 1_800_000_000.0
@@ -145,7 +146,7 @@ def test_a_change_named_twice_is_noticed() -> None:
 
 @real_programs
 def test_killed_workers_lose_nothing(tmp_path: Path) -> None:
-    result = run(DRILLS["kill-worker"], tmp_path, times=2, speed=20)
+    result = run(DRILLS["kill-worker"], tmp_path, Setup(speed=20), times=2)
     assert (result.lost, result.wrong) == (0, 0)
     assert result.caught >= 2
     assert result.recovered_in is not None
@@ -155,6 +156,6 @@ def test_killed_workers_lose_nothing(tmp_path: Path) -> None:
 @real_programs
 def test_a_careless_worker_is_caught(tmp_path: Path) -> None:
     """The same drill, but the message is taken off the queue before the work is done."""
-    result = run(DRILLS["kill-worker"], tmp_path, times=2, speed=20, careless=True)
+    result = run(DRILLS["kill-worker"], tmp_path, Setup(speed=20, careless=True), times=2)
     assert result.lost >= 2
     assert result.recovered_in is None

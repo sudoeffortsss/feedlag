@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from feedlag.local import Program
 from feedlag.ports import Entry, Update
 
-from .stage import HOLD, Stage
+from .stage import Stage
 
 
 @dataclass
@@ -62,7 +62,7 @@ def kill_worker(stage: Stage, rng: random.Random, seconds: float) -> Hit:
 def freeze_worker(stage: Stage, rng: random.Random, seconds: float) -> Hit:
     """The process stops in the middle of a step and later goes on, not knowing it was away.
 
-    Longer than HOLD, so that somebody else has finished the update when the sleeper hands it in.
+    By then its time was up and somebody else has finished the update it hands in.
     """
     while True:
         worker = stage.someone_busy(rng)
@@ -94,6 +94,14 @@ def kill_poller(stage: Stage, rng: random.Random, seconds: float) -> Hit:
     return Hit(at, page.updates, back=time.time(), note="halfway through a page" if halfway else "")
 
 
+def kill_scheduler(stage: Stage, rng: random.Random, seconds: float) -> Hit:
+    """kill -9 on our own scheduler while workers have jobs from it. Needs --scheduler."""
+    assert stage.scheduler is not None
+    stage.someone_busy(rng)
+    at = kill(stage.scheduler)
+    return Hit(at, stage.held())
+
+
 def stop_database(stage: Stage, rng: random.Random, seconds: float) -> Hit:
     """kill -9 on MongoDB, and nobody starts it again for a while."""
     stage.down.add("database")
@@ -108,7 +116,7 @@ def stop_database(stage: Stage, rng: random.Random, seconds: float) -> Hit:
 def npm_busy(stage: Stage, rng: random.Random, seconds: float) -> Hit:
     """npm answers every question about a package with 429 and "come back in 60 seconds"."""
     at, before = time.time(), len(stage.npm.asked)
-    stage.npm.busy = str(round(60 / stage.speed))
+    stage.npm.busy = str(round(60 / stage.setup.speed))
     stage.wait(seconds)
     stage.npm.busy = None
     refused = sum(a.status == 429 for a in stage.npm.asked[before:])
@@ -119,11 +127,12 @@ def kill_everything(stage: Stage, rng: random.Random, seconds: float) -> Hit:
     """kill -9 on the poller, every worker and the database in the same moment."""
     stage.someone_busy(rng)
     ours = [stage.poller, *stage.workers, stage.database]
+    ours += [stage.scheduler] if stage.scheduler else []
     stage.down |= {program.name for program in ours}
     at = kill(*ours)
     held = stage.held()
     stage.wait(seconds)
-    for program in reversed(ours):  # the database first
+    for program in reversed(ours):  # what the others need first
         program.start()
     stage.down.clear()
     return Hit(at, held)
@@ -133,15 +142,16 @@ def kill_everything(stage: Stage, rng: random.Random, seconds: float) -> Hit:
 class Drill:
     what: str
     strike: Callable[[Stage, random.Random, float], Hit]
-    seconds: float = 0.0  # how long it stays broken, unless told otherwise
+    seconds: float | None = 0.0  # how long it stays broken. None: 20 more than a worker is given
     back: str = "all done after"
 
 
 DRILLS = {
     "kill-worker": Drill("killed a worker", kill_worker),
-    "freeze-worker": Drill("froze a worker for {:g} s", freeze_worker, HOLD + 30),
+    "freeze-worker": Drill("froze a worker for {:g} s", freeze_worker, None),
     "kill-poller": Drill("killed the poller", kill_poller, back="reading again after"),
     "stop-database": Drill("killed the database for {:g} s", stop_database, 120),
     "npm-busy": Drill("npm said 429 for {:g} s", npm_busy, 300),
+    "kill-scheduler": Drill("killed the scheduler", kill_scheduler),
     "kill-everything": Drill("killed everything at once, for {:g} s", kill_everything, 10),
 }

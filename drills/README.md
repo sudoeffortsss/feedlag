@@ -19,16 +19,22 @@ makes every wait ten times shorter, for trying things out.
 | `stop-database` | `kill -9` on MongoDB, and nothing there for two minutes |
 | `npm-busy` | npm answers 429 and "come back in 60 seconds" to every question, for five minutes |
 | `kill-everything` | the poller, the workers and the database get `kill -9` in the same moment |
+| `kill-scheduler` | `kill -9` on our own scheduler while workers have jobs from it |
 
 `kill-everything` is not a power cut. The operating system lives on and still writes to disk what it
 was given. To see what a real power cut does, the machine itself has to go.
+
+The pipeline that gets broken is always one of its own, started for this and thrown away afterwards.
+If the settings of a running one are in the environment (`source ~/.feedlag/env`), the result is also
+written into its ledger, and its status page shows it.
 
 ## What runs
 
 The programs are the real ones, each in its own process: `feedlag poll`, `feedlag work`, MongoDB. npm
 is played by a small server that says what npm would say, late documents, 404s for new packages and
 all, in the proportions we measured on 2026-12-24. The queue and the ledger are files on this machine.
-With `--aws` they are SQS and DynamoDB, on a stand-in that keeps them in memory.
+With `--aws` they are SQS and DynamoDB, on a stand-in that keeps them in memory. With
+`--scheduler scheduler/build/plain/scheduler` the queue is our own scheduler.
 
 ## How we know that nothing was lost
 

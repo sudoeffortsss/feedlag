@@ -8,14 +8,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import signal
 import sys
 import tempfile
 from pathlib import Path
 
+from feedlag.config import Services, Settings
+
 from .breaks import DRILLS
 from .drill import run
+from .stage import Setup
 
 
 def main() -> int:
@@ -33,25 +37,26 @@ def main() -> int:
     cli.add_argument("--seed", type=int, default=1, help="for the traffic and the moments")
     cli.add_argument("--careless", action="store_true", help="use the worker that must fail this")
     cli.add_argument("--aws", action="store_true", help="queue and ledger on a stand-in for AWS")
+    cli.add_argument("--scheduler", type=Path, help="use this binary in place of the queue")
     cli.add_argument("--save", type=Path, help="add the result to this file, one JSON per line")
     given = cli.parse_args()
 
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # so that everything we started stops
     home = Path(tempfile.mkdtemp(prefix="feedlag-drill-"))
+    setup = Setup(given.workers, given.speed, given.careless, given.aws, given.scheduler)
     result = run(
         DRILLS[given.drill],
         home,
+        setup,
         times=given.times,
         seconds=given.seconds,
-        speed=given.speed,
-        workers=given.workers,
         seed=given.seed,
-        careless=given.careless,
-        aws=given.aws,
     )
     print(result, flush=True)
+    if os.environ.get("FEEDLAG_TABLE"):  # the settings of a running pipeline: tell its status page
+        Services(Settings.from_env()).ledger.keep_report("drill", result.at, result.body())
     if given.save:
-        line = {"at": result.at, "drill": given.drill, "seed": given.seed, "aws": given.aws}
+        line = {"at": result.at, "drill": given.drill, "times": given.times, "seed": given.seed}
         line |= result.body()
         with given.save.open("a") as file:
             file.write(json.dumps(line) + "\n")
