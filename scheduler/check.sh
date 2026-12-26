@@ -20,7 +20,13 @@ cmake -S . -B "build/$kind" -G Ninja -DCHECKER="$checker" >/dev/null
 cmake --build "build/$kind" -j "${JOBS:-2}"
 ctest --test-dir "build/$kind" --output-on-failure -j "${JOBS:-2}"
 
-# The same program as a process of its own, through the adapter the pipeline uses.
+# The same program as a process of its own, through the adapter the pipeline uses. That takes more
+# than a minute each time. On a laptop it is worth it in the plain build and under the thread checker.
+# GitHub, where CI is set, does it in all four.
+if [ "$kind" != plain ] && [ "$kind" != thread ] && [ -z "${CI:-}" ]; then
+  echo "SKIPPED the end-to-end tests in the $kind build. CI=1 $0 $kind runs them"
+  exit 0
+fi
 python="${PYTHON:-../.venv/bin/python}"
 if "$python" -c "import grpc" 2>/dev/null; then
   SCHEDULER="$PWD/build/$kind/scheduler" PYTHONPATH=../src:.. "$python" -m pytest -q tests

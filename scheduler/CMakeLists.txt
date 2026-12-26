@@ -74,7 +74,8 @@ include(GoogleTest)
 function(add_checks name)
   add_executable(${name} tests/${name}.cc)
   target_link_libraries(${name} PRIVATE ${ARGN} GTest::gtest_main strict)
-  gtest_discover_tests(${name} DISCOVERY_MODE PRE_TEST)
+  # A Mac looks through a new program before its first start, and on a busy one that takes a while.
+  gtest_discover_tests(${name} DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT 60)
 endfunction()
 
 add_checks(table_test core)
