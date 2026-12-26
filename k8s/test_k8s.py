@@ -45,9 +45,9 @@ def settings(program: str) -> dict[str, str]:
 
 @pytest.mark.skipif(shutil.which("kubeconform") is None, reason="kubeconform is not installed")
 def test_every_file_is_what_kubernetes_expects() -> None:
-    cache = Path(os.environ.get("CACHE", Path.home() / ".cache/feedlag")) / "kubernetes"
-    cache.mkdir(parents=True, exist_ok=True)
-    check = ["kubeconform", "-strict", "-kubernetes-version", "1.37.4", "-cache", str(cache)]
+    # What Kubernetes says about each kind is in schemas/, by version. Nothing is fetched.
+    check = ["kubeconform", "-strict", "-kubernetes-version", "1.37.4"]
+    check += ["-schema-location", str(HERE / "schemas")]
     done = subprocess.run([*check, *map(str, FILES)], capture_output=True, text=True)
     assert done.returncode == 0, done.stdout + done.stderr
 
