@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import struct
 import threading
 import time
 from collections import Counter
@@ -13,7 +14,7 @@ import pytest
 
 from feedlag.adapters.scheduler import PoliteNpm, SchedulerQueue
 from feedlag.ports import Job, NotQueued, Queue, Reply, Update
-from scheduler.processes import Process, Scheduler, worker
+from scheduler.processes import COMMAND, Process, Scheduler, worker
 
 # What the other two queues have to do as well. Imported, so that all three run the same tests.
 from tests.integration.test_contracts import (
@@ -166,6 +167,52 @@ def test_a_frozen_worker_loses_its_job_and_its_answer_comes_too_late(
         assert (queue.counts().ready, queue.counts().held) == (0, 0)
     finally:
         frozen.stop()
+
+
+def test_the_scheduler_itself_is_frozen_and_nobody_loses_a_job_for_it(
+    run: Callable[..., Scheduler], connect: Callable[..., SchedulerQueue]
+) -> None:
+    scheduler = run(silence_ms=4_000)
+    busy, other = connect(scheduler, "busy"), connect(scheduler, "other", 3.0)
+    busy.put([up()], 0)
+    [job] = busy.take(1)
+    scheduler.freeze()
+    time.sleep(6)  # longer than a worker may be silent, but this time it is not the worker
+    scheduler.thaw()
+    assert other.take(1) == []
+    busy.done(job)
+    assert busy.too_late == 0
+    assert busy.counts().held == 0
+
+
+def crc32c(data: bytes) -> int:
+    crc = 0xFFFFFFFF
+    for byte in data:
+        crc ^= byte
+        for _ in range(8):
+            crc = crc >> 1 ^ (0x82F63B78 if crc & 1 else 0)
+    return crc ^ 0xFFFFFFFF
+
+
+def test_the_computers_clock_was_set_back(tmp_path: Path) -> None:
+    """The journal ends an hour from now, with a job that is due one second after that."""
+    if "plain" in " ".join(COMMAND[1:]):
+        pytest.skip("the Python version has a journal of its own")
+    last = int(time.time() * 1000) + 3_600_000
+    put, slot, ticket, rev, seq = 1, 0, 0, 5, 1_005
+    job = struct.pack("<BIqQqqd?I", put, slot, last + 1_000, ticket, rev, seq, 1.8e9, False, 8)
+    record = struct.pack("<Iq", len(job) + 8, last) + job + b"left-pad"
+    (tmp_path / "journal").write_bytes(struct.pack("<I", crc32c(record)) + record)
+    scheduler = Scheduler(tmp_path)
+    queue = SchedulerQueue(scheduler.address, listen=5)
+    try:
+        started = time.monotonic()
+        [found] = queue.take(1)
+        assert found.update == up()
+        assert 0.5 < time.monotonic() - started < 3, "after a second, not after an hour"
+    finally:
+        queue.close()
+        scheduler.stop()
 
 
 class BusyNpm:
