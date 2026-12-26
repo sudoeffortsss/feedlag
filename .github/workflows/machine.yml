@@ -75,5 +75,6 @@ jobs:
       - if: failure()
         run: |
           tail -5 log.txt; sudo journalctl --unit k3s --no-pager --lines 60
-          kubectl get pods,events --output wide
-          kubectl logs --selector program --prefix --tail 20
+          # With sudo, because only root may read the way in until the start script is through.
+          sudo kubectl --namespace feedlag get pods,events --output wide
+          sudo kubectl --namespace feedlag logs --selector program --prefix --tail 20
