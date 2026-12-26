@@ -214,7 +214,11 @@ class Watcher(threading.Thread):
 
     def run(self) -> None:
         while not self.over.wait(0.25):
-            here = [p for p in self.cluster.pods() if "deletionTimestamp" not in p["metadata"]]
+            try:
+                pods = self.cluster.pods()
+            except OSError:  # one lost answer, and it would be blind for the rest of the test
+                continue
+            here = [p for p in pods if "deletionTimestamp" not in p["metadata"]]
             up = [p for p in here if condition(p, "Ready") == "True"]
             self.fewest_up = min(self.fewest_up, len(up))
             self.most_new = max(self.most_new, sum(image(p) == self.new for p in here))
@@ -352,9 +356,12 @@ def test_a_machine_that_is_gone(cluster: Cluster, monkeypatch: pytest.MonkeyPatc
     lost: list[dict[str, Any]] = []
 
     def take_away() -> None:
-        [on_it] = [p for p in cluster.pods() if p["spec"]["nodeName"] == "spare-1"]
-        lost.append(on_it)
-        cluster.lose("spare-1")
+        pods = cluster.pods()
+        homes = [p["spec"]["nodeName"] for p in pods]
+        # Kubernetes may have put two of the three on the same one.
+        alone = next(name for name in MACHINES[1:] if homes.count(name) == 1)
+        lost.append(pods[homes.index(alone)])
+        cluster.lose(alone)
 
     assert go(cluster, "feedlag:5", on={"for 100 seconds": take_away})[0] == r.DONE
 
