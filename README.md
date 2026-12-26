@@ -105,7 +105,7 @@ The commands need the development tools: `make env && . .venv/bin/activate`.
 | Half a minute of real traffic, in which many packages that belong together came out at once: each update handled the moment it is heard | 29 of 74 wrong | `python -m tools.right_away release/tapes/2026-12-25-74-updates.jsonl.gz` |
 | The same traffic through the pipeline | 0 of 74 wrong | the same command |
 | Each message three times, in any order | the records are the same, byte for byte | `pytest tests/unit/test_whole_run.py` |
-| `kill -9` on a worker with an update in its hands, 20 times, against a simulated npm | 0 of 759 updates lost. Those in its hands were done 180 s later, at most 360 s | `python -m drills kill-worker --times 20` |
+| `kill -9` on a worker with an update in its hands, 20 times, against a simulated npm | 0 of 759 updates lost. Those in its hands were done 181 s later, at most 362 s | `python -m drills kill-worker --times 20` |
 | The same, with workers that take each message off the queue before the work is done | 28 of 759 lost, so the count does notice | add `--careless` |
 | The same, with our own scheduler as the queue | 0 of 760 lost, done 11 s later, at most 34 s. 3 were set aside, because we had killed three workers in a row over each of them | add `--scheduler scheduler/build/plain/scheduler` |
 

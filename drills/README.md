@@ -40,7 +40,7 @@ Each row is one run. `S` stands for `scheduler/build/plain/scheduler`, our own s
 
 | What was done to it | Caught in it | Done after, typically | At most | Lost | `python -m drills …` | Commit |
 |---|---|---|---|---|---|---|
-| A worker killed, 20 times | 28 | 180 s | 360 s | **0** of 759 | `kill-worker --times 20` | bc44965 |
+| A worker killed, 20 times | 21 | 181 s | 362 s | **0** of 759 | `kill-worker --times 20` | a586ccb |
 | The same, with workers that are known to lose updates | 27 | never | never | **28** of 759 | `kill-worker --times 20 --careless` | 6cf4b35 |
 | The same, with recorded npm traffic | 19 | 181 s | 360 s | **0** of 354 | `kill-worker --times 20 --tape T` | c7bf86b |
 | The same, with our own scheduler as the queue | 30 | 10.9 s | 34 s | **0** of 760 | `kill-worker --times 20 --scheduler S` | 75ba033 |
@@ -97,9 +97,9 @@ Three ways of looking, and none of them trusts the others:
 3. Ask npm for every document again, build its record from nothing, and compare it with ours.
 
 And one more question: for each update that is called done, was a copy of its record kept? Nothing in
-the pipeline needs those copies, so nothing in it would miss them. The runs in the table are older
-than this question. In the night on the real npm it was asked afterwards: 20,407 updates were done,
-and every copy was there.
+the pipeline needs those copies, so nothing in it would miss them. The first run in the table was asked,
+and not one was missing. The others are older than this question. In the night on the real npm it was
+asked afterwards: 20,407 updates were done, and every copy was there.
 
 A check that cannot fail proves nothing. So there is a control group: `--careless` uses a worker that
 takes each message off the queue before the work is done, which is the usual mistake. The same 20
