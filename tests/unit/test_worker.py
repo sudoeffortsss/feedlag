@@ -1,16 +1,19 @@
 """One update from start to end, and everything that can go wrong on the way."""
 
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
 
 from feedlag.adapters.memory import JumpClock, MemoryQueue, MemoryRecords
+from feedlag.core import answers
 from feedlag.core.people import People
 from feedlag.core.record import Record
 from feedlag.onebox import OneBox
 from feedlag.ports import Entry, Job, Reply, State, Update
-from feedlag.worker import work
+from feedlag.worker import TooManyRaces, work
 from tests.fakes.npm import DAY, FakeNpm, document, manifest, unpublished
 
 START = 1_800_000_000.0
@@ -460,3 +463,44 @@ def test_put_back_after_a_day_it_gets_a_whole_new_day(
     box.ledger.reopen(line(box).update, clock.now())
     box.run(0)
     assert (line(box).state, line(box).tries) == (State.RECORDED, 2)
+
+
+class NeverMyTurn(MemoryRecords):
+    def save(self, record: Record, expected_rev: int | None) -> bool:
+        return False
+
+
+def test_losing_every_race_ends_at_some_point(npm: FakeNpm, clock: JumpClock) -> None:
+    records = NeverMyTurn()
+    box = OneBox(npm, clock, People(b"a test key, sixteen or more"), records=records)
+    box.queue.put([Update("old-news", 1, 1_003, False, START)], 0)
+    [job] = box.queue.take(1)
+    with pytest.raises(TooManyRaces):
+        box.worker().handle(job)
+    assert line(box, "old-news", 1).log[-1][1] == "our side failed: TooManyRaces"
+
+
+@pytest.mark.parametrize(("big", "expected"), [(0, 1), (10**9, 4)])
+def test_big_documents_are_opened_one_at_a_time(
+    box: OneBox, npm: FakeNpm, monkeypatch: pytest.MonkeyPatch, big: int, expected: int
+) -> None:
+    """Four threads have one each. Small ones may be open at the same time, big ones may not."""
+    update = npm.change(pad(5), START)
+    monkeypatch.setattr("feedlag.worker.BIG", big)
+    read, lock, at_once = answers.read, threading.Lock(), []
+    open_now: list[int] = []
+
+    def slow(*args: Any, **how: Any) -> Any:
+        with lock:
+            open_now.append(1)
+            at_once.append(len(open_now))
+        time.sleep(0.05)
+        with lock:
+            open_now.pop()
+        return read(*args, **how)
+
+    monkeypatch.setattr("feedlag.worker.answers.read", slow)
+    worker = box.worker()
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda _: worker._ask(update), range(4)))
+    assert max(at_once) == expected
