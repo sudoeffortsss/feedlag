@@ -73,8 +73,8 @@ The commands need the development tools: `make env && . .venv/bin/activate`.
 
 ## What the real feed taught
 
-The tests were green, and then it ran on the real feed. Every change it named in the first hour was
-checked by hand, and two kinds were wrong every time:
+The tests were green, and then it ran on the real feed. After an hour we went through the changes it
+had named, and two kinds were wrong every time:
 
 - **"Somebody new published this."** The packages had moved to publishing from GitHub Actions, and
   npm shows that as the publisher.
