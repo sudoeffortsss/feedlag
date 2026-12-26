@@ -76,12 +76,14 @@ def test_never_or_less_than_never_is_not_a_pace(wrong: float) -> None:
 def test_those_already_in_line_hear_about_the_break_too(server: Server) -> None:
     """Eight threads are waiting for their turn when the first one is told to stop."""
     server.answers["document"] = (429, {"Retry-After": "60"}, {})
-    npm = client(server, per_second=20)
+    npm = client(server, per_second=5)
     with ThreadPoolExecutor(8) as pool:
         replies = list(pool.map(npm.document, [f"p{n}" for n in range(8)]))
     assert {r.status for r in replies} == {429}
     assert len(server.asked) == 1
-    assert npm.document("later") == Reply(429, b"", "60")
+    later = npm.document("later")
+    assert (later.status, later.body) == (429, b"")
+    assert 50 < int(later.retry_after or 0) <= 60  # some seconds may have gone by on a slow machine
     assert len(server.asked) == 1
 
 

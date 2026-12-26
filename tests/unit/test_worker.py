@@ -572,7 +572,7 @@ def test_big_documents_are_opened_one_at_a_time(
         with lock:
             open_now.append(1)
             at_once.append(len(open_now))
-        time.sleep(0.05)
+        time.sleep(0.2)  # long enough for all four to be here, on a slow machine as well
         with lock:
             open_now.pop()
         return read(*args, **how)
