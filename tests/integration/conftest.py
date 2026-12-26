@@ -7,6 +7,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
 from collections.abc import Iterator
@@ -15,6 +16,7 @@ from typing import Any
 
 import boto3
 import pytest
+from moto.dynamodb.models import DynamoDBBackend
 from moto.server import ThreadedMotoServer
 from pymongo import MongoClient
 
@@ -59,6 +61,16 @@ def mongo_uri() -> Iterator[str]:
 
 @pytest.fixture(scope="session")
 def aws_url() -> Iterator[str]:
+    # This covers up a gap in the stand-in, and none of ours. The real DynamoDB checks a condition
+    # and writes in one step. The stand-in checks, and writes a moment later without a lock. On a
+    # slow machine a second worker can get in between, and both are told that they were first.
+    turn, update = threading.Lock(), DynamoDBBackend.update_item
+
+    def one_at_a_time(*args: Any, **how: Any) -> Any:
+        with turn:
+            return update(*args, **how)
+
+    DynamoDBBackend.update_item = one_at_a_time  # type: ignore[method-assign]
     port = free_port()
     server = ThreadedMotoServer(ip_address="127.0.0.1", port=port, verbose=False)
     server.start()
