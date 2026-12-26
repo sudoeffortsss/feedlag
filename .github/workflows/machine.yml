@@ -56,6 +56,9 @@ jobs:
           sudo chmod a+r "$KUBECONFIG"
           kubectl wait --for condition=Available deployment --all --timeout 300s
           kubectl get nodes,pods --output wide
+          # The stand-ins are numbers and speak plain HTTP. On AWS every address is a name behind TLS.
+          kubectl --namespace kube-system wait --for condition=Available deployment/coredns --timeout 120s
+          kubectl exec deployment/worker -- python -c 'import urllib.request as u; print(u.urlopen("https://registry.npmjs.org/-/ping", timeout=20).status)'
           free -m; ps -eo rss,args --sort=-rss | head -11 | cut -c1-120 # on AWS it all has to fit into 2 GB
       - name: Updates come in, and none is lost
         run: |
