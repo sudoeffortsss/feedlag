@@ -120,6 +120,33 @@ This also deletes everything that was collected on AWS. The records are in Mongo
 With `throwaway = false` the table stays, and so does a bucket that has files in it. The command then
 ends with an error that says so.
 
+## What it costs
+
+About $2.66 a day in us-east-1, at AWS's public prices of December 2026. MongoDB is extra.
+
+| what | dollars a day |
+|---|---|
+| the main machine | 0.40 |
+| two spare machines, at what they cost on December 26 | 0.37 |
+| a public address for each of the three | 0.36 |
+| 36 GB of disk | 0.09 |
+| queue, ledger and raw files, for 126,250 updates | 1.35 |
+| workers asking an empty queue, at most | 0.08 |
+
+126,250 a day is npm's average over 37 days, worked out from the numbers in its feed. What they cost
+is counted, not guessed:
+
+```sh
+python infra/aws/cost.py release/tapes/2026-12-26-one-hour.jsonl.gz
+```
+
+plays an hour of real traffic through all the programs, on a stand-in for AWS, and counts every
+request. A million updates come to $10.70. Of that, $5.14 is one habit: a worker writes one file to S3
+for each update, and S3 charges for every file, however small. With ten records in a file it would be
+about $0.90. That is not done yet. The order would have to stay as it is now: first the file, then the
+ledger, then the message off the queue. The other way round, a crash in between loses a raw record,
+and the ledger says that all is well.
+
 ## What has been tried, and what has not
 
 `make infra` builds all of this on a stand-in for AWS, runs the pipeline's own code against it with
