@@ -23,6 +23,7 @@ dev = [
   "moto[dynamodb,s3,server,sqs]",
   "mypy",
   "pytest",
+  "pyyaml",
   "ruff",
 ]
 
@@ -46,11 +47,11 @@ select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "PT", "C4", "PIE", "RET"]
 [tool.mypy]
 strict = true
 python_version = "3.13"
-files = ["src", "tools", "drills", "release"]
+files = ["src", "tools", "drills", "release", "compare", "k8s", "infra/aws/test_fake_cloud.py"]
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["moto.*", "grpc.*", "google.*"]
+module = ["moto.*", "grpc.*", "google.*", "yaml.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
@@ -58,7 +59,8 @@ module = ["*.scheduler_pb2"]
 ignore_errors = true
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "release", "compare"]  # infra/ builds a pretend cloud: make infra
+# Not in here: infra/, which builds a pretend cloud and takes minutes. See make infra.
+testpaths = ["tests", "release", "compare", "drills", "k8s"]
 pythonpath = [".", "src"]
 addopts = "-q --strict-markers"
 markers = ["needs_mongod: starts a private mongod on a free port"]
