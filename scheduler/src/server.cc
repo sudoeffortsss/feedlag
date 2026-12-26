@@ -178,22 +178,10 @@ Loop::Answer Service::hear(const std::shared_ptr<Connection>& from, const api::F
     from->cut();  // hello comes first, and only once
     return {};
   }
+  if (said.has_hello()) return welcome(from, said.hello(), table, now);
+
   table.beat(from->id, now);
   switch (said.say_case()) {
-    case api::FromWorker::kHello: {
-      const auto& holding = said.hello().holding();
-      auto [id, lost] = table.arrive(said.hello().name(), {holding.begin(), holding.end()}, now);
-      from->id = id;
-      connections_[id] = from;
-      api::ToWorker welcome;
-      welcome.mutable_welcome()->set_silence_ms(rules_.silence);
-      welcome.mutable_welcome()->mutable_lost()->Add(lost.begin(), lost.end());
-      const Ms pause = table.paused_until() - now;
-      return [=] {
-        from->send(welcome);
-        if (pause > 0) from->send(slow_down(pause));
-      };
-    }
     case api::FromWorker::kWant:
       table.want(from->id, said.want().more());
       return {};
@@ -216,6 +204,22 @@ Loop::Answer Service::hear(const std::shared_ptr<Connection>& from, const api::F
         from->send(std::move(beat));
       };
   }
+}
+
+Loop::Answer Service::welcome(const std::shared_ptr<Connection>& to, const api::Hello& hello,
+                              Table& table, Ms now) {
+  const auto [id, lost] =
+      table.arrive(hello.name(), {hello.holding().begin(), hello.holding().end()}, now);
+  to->id = id;
+  connections_[id] = to;
+  api::ToWorker message;
+  message.mutable_welcome()->set_silence_ms(rules_.silence);
+  message.mutable_welcome()->mutable_lost()->Add(lost.begin(), lost.end());
+  const Ms pause = table.paused_until() - now;
+  return [=] {
+    to->send(message);
+    if (pause > 0) to->send(slow_down(pause));
+  };
 }
 
 void Service::hang_up(const Connection& from, Table& table) {

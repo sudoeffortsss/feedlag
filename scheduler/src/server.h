@@ -33,6 +33,9 @@ class Service final : public api::Scheduler::CallbackService {
   void hang_up(const Connection& from, Table& table);
 
  private:
+  Loop::Answer welcome(const std::shared_ptr<Connection>& to, const api::Hello& hello, Table& table,
+                       Ms now);
+
   Loop& loop_;
   const Rules rules_;
   std::unordered_map<WorkerId, std::shared_ptr<Connection>> connections_;
