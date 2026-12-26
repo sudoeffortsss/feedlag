@@ -92,7 +92,7 @@ def test_a_worker_can_finish_before_its_machine_is_taken_away() -> None:
 
 
 def test_a_slow_start_is_not_taken_for_a_hang() -> None:
-    """As long as the roll script waits for a new worker. A restart makes it take the version back."""
+    """The roll script waits this long too, and takes a version back if a worker is restarted."""
     probed = {n: c for n, p in pods().items() for c in p["containers"] if "livenessProbe" in c}
     assert probed.keys() == {"poller", "worker", "status", "prometheus"}
     for program, container in probed.items():
