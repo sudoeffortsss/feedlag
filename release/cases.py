@@ -35,18 +35,22 @@ def v(age: float, by: str = "user-1", *, script: bool = False) -> dict[str, Any]
 class Tape:
     def __init__(self) -> None:
         self.lines: list[dict[str, Any]] = [{"k": "start", "at": START, "seq": 1_000}]
-        self._seq = 1_000
+        self._feed: list[tuple[float, dict[str, Any]]] = []
 
-    def feed(
-        self, t: float, name: str, rev: int, *, gone: bool = False, seq: int | None = None
-    ) -> None:
-        """npm announces that `name` is now at revision `rev`."""
-        if seq is None:
-            self._seq += 3
-            seq = self._seq
-        self.lines.append(
-            {"k": "line", "t": t, "seq": seq, "package": name, "rev": rev, "gone": gone}
-        )
+    def feed(self, t: float, name: str, rev: int, *, gone: bool = False, late: float = 0.0) -> None:
+        """npm announces that `name` is now at revision `rev`.
+
+        A line that is late has its place in the feed at `t`, but nobody sees it before `t + late`.
+        """
+        line = {"k": "line", "t": t + late, "package": name, "rev": rev, "gone": gone}
+        self.lines.append(line)
+        self._feed.append((t, line))
+
+    def number(self) -> None:
+        """The feed counts upwards in time, with gaps."""
+        in_order = sorted(self._feed, key=lambda placed: placed[0])
+        for n, (_, line) in enumerate(in_order, start=1):
+            line["seq"] = 1_000 + 3 * n
 
     def copy(
         self, t: float, name: str, rev: int, versions: Versions, owners: tuple[int, ...] = (1,)
@@ -104,10 +108,10 @@ def story() -> Tape:
     tape.copy(30, "twice-in-a-row", 6, {**two, "1.2.0": v(-30)})
     tape.feed(40, "twice-in-a-row", 6)
 
-    # A line that shows up late, at a place in the feed we have long passed. Only looking back again
-    # finds it.
+    # A line that shows up late, at a place in the feed that we have passed by then. Only looking
+    # back finds it.
     tape.copy(0, "shows-up-behind-us", 5, two)
-    tape.feed(200, "shows-up-behind-us", 5, seq=1_004)
+    tape.feed(35, "shows-up-behind-us", 5, late=25)
 
     # From here on each package is seen twice, so there is something to compare with.
     def then(name: str, before: Versions, after: Versions, **how: Any) -> None:
@@ -148,6 +152,7 @@ def story() -> Tape:
     tape.feed(10, "never-arrives", 4)
     tape.unreadable(0, "cannot-be-read")
     tape.feed(10, "cannot-be-read", 4)
+    tape.number()
     return tape
 
 
