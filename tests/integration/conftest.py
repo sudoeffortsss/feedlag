@@ -33,10 +33,7 @@ def free_port() -> int:
 
 @pytest.fixture(scope="session")
 def mongo_uri() -> Iterator[str]:
-    """MONGO_URI if it is set (that is how the automated checks run), else a mongod of our own."""
-    if given := os.environ.get("MONGO_URI"):
-        yield given
-        return
+    """A mongod of our own, on a free port."""
     if not Path(MONGOD).exists():
         pytest.skip("no mongod on this machine")
     port, home = free_port(), tempfile.mkdtemp(prefix="feedlag-mongod-")

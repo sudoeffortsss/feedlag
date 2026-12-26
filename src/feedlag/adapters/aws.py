@@ -179,6 +179,7 @@ class DynamoLedger:
             TableName=self.table,
             KeyConditionExpression="pk = :package",
             ExpressionAttributeValues={":package": {"S": package}},
+            ConsistentRead=True,
         )
         return [_entry(item) for page in pages for item in page["Items"]]
 

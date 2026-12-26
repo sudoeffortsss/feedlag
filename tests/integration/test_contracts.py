@@ -235,6 +235,52 @@ def test_an_answer_that_got_lost_is_not_a_second_poller(aws: Any, name: str) -> 
     assert not other.save_position(second, first)  # the same place, but somebody else's
 
 
+def test_what_we_act_on_is_never_an_old_copy(aws: Any, name: str) -> None:
+    """DynamoDB may answer with a copy that is a second old, unless it is told not to. The stand-in
+    never does that, so no other test here would notice. Only the index cannot be asked for it."""
+    client = aws("dynamodb")
+    real.make_tables(aws("sqs"), client, aws("s3"), name)
+    ledger, asked = real.DynamoLedger(client, name), []
+
+    def remember(params: dict[str, Any], model: Any, **_: Any) -> None:
+        asked.append((model.name, params.get("RequestItems", {}).get(name, params)))
+
+    client.meta.events.register("provide-client-params.dynamodb", remember)
+    ledger.announce(up(), NOW)
+    ledger.start(up(), "w", NOW)
+    ledger.states([("left-pad", 5)])
+    ledger.history("left-pad")
+    ledger.oldest(State.OPEN, 5)
+    list(ledger.everything())
+    ledger.load_position()
+    reads = [
+        (what, how) for what, how in asked if what in ("GetItem", "BatchGetItem", "Query", "Scan")
+    ]
+    assert len(reads) == 7
+    assert [what for what, how in reads if not how.get("ConsistentRead")] == ["Query"]
+    assert [how["IndexName"] for _, how in reads if "IndexName" in how] == [ledger.INDEX]
+
+
+def test_dynamodb_may_answer_only_part_of_the_question(aws: Any, name: str) -> None:
+    client = aws("dynamodb")
+    real.make_tables(aws("sqs"), client, aws("s3"), name)
+    ledger, whole, calls = real.DynamoLedger(client, name), client.batch_get_item, []
+    many = [up(f"p{n}", 1) for n in range(1, 31)]
+    for u in many:
+        ledger.announce(u, NOW)
+
+    def seven_at_most(RequestItems: Any) -> Any:
+        ask = RequestItems[name]
+        calls.append(len(ask["Keys"]))
+        got = whole(RequestItems={name: ask | {"Keys": ask["Keys"][:7]}})
+        rest = ask["Keys"][7:]
+        return got | {"UnprocessedKeys": {name: ask | {"Keys": rest}} if rest else {}}
+
+    client.batch_get_item = seven_at_most
+    assert ledger.known(many) == {(u.package, 1) for u in many}
+    assert calls == [30, 23, 16, 9, 2]
+
+
 def test_two_workers_start_at_the_same_moment(ledger: Ledger) -> None:
     """Both may go ahead: the record store decides. But the line must not fall apart."""
     ledger.announce(up(), NOW)
