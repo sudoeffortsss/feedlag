@@ -6,18 +6,25 @@ curl -fsSL --retry 5 -o /usr/local/bin/k3s \
 echo "${k3s_checksum}  /usr/local/bin/k3s" | sha256sum --check
 chmod 755 /usr/local/bin/k3s
 
-# Commands from outside go through AWS's own agent. If that asked for its rights before they were
-# there, it would not ask again for half an hour.
-systemctl restart amazon-ssm-agent || true
-
 secret() {
   aws ssm get-parameter --name "/${name}/$1" --with-decryption --query Parameter.Value --output text
 }
 
-# The image is private, so every machine needs a key to fetch it. That key can do nothing else. If
-# there is none in the parameter store, the image has to be public.
+# The image is private, so every machine needs a key to fetch it. That key can do nothing else. If AWS
+# says that there is none, the image has to be public. Any other answer means that the rights of this
+# machine have not arrived yet.
+why=$(mktemp)
+until token=$(secret image-token 2> "$why") || grep ParameterNotFound "$why"; do
+  cat "$why"
+  sleep 5
+done
+
+# Every command from outside goes through AWS's own agent. If that asked for its rights too early, it
+# would not ask again for half an hour.
+systemctl restart amazon-ssm-agent || true
+
 mkdir -p /etc/rancher/k3s
-if token=$(secret image-token); then
+if [ -n "$token" ]; then
   (umask 077 && cat > /etc/rancher/k3s/registries.yaml) <<FILE
 configs:
   ghcr.io:

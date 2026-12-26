@@ -364,7 +364,10 @@ class Machine:
         (self.folder / "aws").write_text(
             f"""#!/bin/bash
 file="{self.store}/$(basename "$4")"
-if [ "$2" = get-parameter ]; then exec cat "$file"; fi
+if [ "$2" = get-parameter ]; then
+  cat "$file" 2> /dev/null || {{ echo "An error occurred (ParameterNotFound)" >&2; exit 254; }}
+  exit
+fi
 value="${{!#}}"
 cp "${{value#file://}}" "$file"
 """

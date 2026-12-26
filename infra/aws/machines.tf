@@ -188,6 +188,9 @@ resource "aws_autoscaling_group" "workers" {
   vpc_zone_identifier = data.aws_subnets.usable.ids
   capacity_rebalance  = true # act on the warning, do not wait until the machine has disappeared
 
+  # It is no failure when AWS has no spare machine this minute. The group goes on trying by itself.
+  wait_for_capacity_timeout = "0"
+
   # A new main machine has a new address, and the old workers would go on calling the old one. A new
   # template therefore means new workers, and all of them at once: the old ones are of no more use.
   instance_refresh {
