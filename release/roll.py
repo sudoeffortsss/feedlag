@@ -25,14 +25,16 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, NoReturn, Protocol
+from typing import Any, NoReturn, Protocol, TypeVar
 
 WATCH = 600.0  # how long the first worker is on trial
 AFTER = 300.0  # and how long all of them: some faults only show once the last old worker is gone
 EVERY = 15.0  # seconds between two looks
 START_UP = 300.0  # a worker that is not ready by then will not get there
 AT_LEAST = 10  # updates the first worker must finish while it is watched
-ASKS = 3  # one lost question is not an alarm, three in a row are
+ASKS = 3  # one lost question means nothing, three in a row do
+
+T = TypeVar("T")
 
 DONE = "done"
 NOT_STARTED = "not started"
@@ -57,19 +59,23 @@ class Look:
     wanted: int
     workers: tuple[Worker, ...]
 
+    def up(self, image: str) -> set[str]:
+        return {w.name for w in self.workers if w.image == image and w.ready}
+
     def all_on(self, image: str) -> bool:
-        good = [w for w in self.workers if w.image == image and w.ready]
-        return len(good) == len(self.workers) == self.wanted
+        return len(self.up(image)) == len(self.workers) == self.wanted
 
 
 class Fleet(Protocol):
     def look(self) -> Look: ...
     def start(self, old: str, new: str) -> None:
-        """Begin moving to `new`, and write down `old` in the same step."""
+        """Move one worker to `new` and no more, and write down `old` in the same step."""
         ...
 
-    def hold(self) -> None: ...
-    def go_on(self) -> None: ...
+    def go_on(self) -> None:
+        """Let the others follow."""
+        ...
+
     def put_back(self, old: str) -> None: ...
     def finish(self) -> None:
         """Forget the note about where we came from."""
@@ -101,48 +107,55 @@ def roll(
 ) -> tuple[str, str]:
     """Returns how it ended, and why."""
 
-    def ask_alarms() -> list[str]:
-        for attempt in range(ASKS):
-            if attempt:
-                clock.sleep(5)
+    def patiently(what: str, ask: Callable[[], T]) -> T:
+        for attempt in range(1, ASKS):
             try:
-                return alarms.ringing()
+                return ask()
             except OSError as error:
-                say(f"could not ask for alarms: {error}")
-        # Not knowing is not the same as all quiet.
-        return ["nobody answers when we ask for alarms"]
+                say(f"{what}, attempt {attempt}: {error}")
+                clock.sleep(5)
+        return ask()
 
-    def check(name: str = "") -> Look:
-        if ringing := ask_alarms():
-            raise Trouble("alarm: " + ", ".join(ringing))
-        look = fleet.look()
-        if name:
-            this = [w for w in look.workers if w.name == name]
-            if not this or not this[0].ready or this[0].restarts:
-                raise Trouble(f"{name} did not stay up")
-        return look
+    def look() -> Look:
+        return patiently("looking at the workers", fleet.look)
+
+    def ringing() -> list[str]:
+        try:
+            return patiently("asking for alarms", alarms.ringing)
+        except OSError:
+            return ["nobody answers when we ask for alarms"]  # not knowing is not all quiet
+
+    def check() -> Look:
+        if heard := ringing():
+            raise Trouble("alarm: " + ", ".join(heard))
+        seen = look()
+        # The others can cover for a worker that keeps falling over, and then no alarm rings.
+        if fell := [w.name for w in seen.workers if w.image == new and w.restarts]:
+            raise Trouble(f"{', '.join(fell)} had to be started again")
+        return seen
 
     def wait(
-        what: str, enough: Callable[[Look], bool], most: float, look: Callable[[], Look]
+        what: str, enough: Callable[[Look], bool], most: float, ask: Callable[[], Look] = check
     ) -> Look:
         until = clock.now() + most
-        while not enough(seen := look()):
+        while not enough(seen := ask()):
             if clock.now() >= until:
                 raise Trouble(f"after {most:.0f} seconds still not {what}")
             clock.sleep(2)
         return seen
 
-    def watch(seconds: float, name: str = "") -> None:
+    def watch(seconds: float, fine: Callable[[Look], bool], if_not: str) -> None:
         until = clock.now() + seconds
         while clock.now() < until:
             clock.sleep(EVERY)
-            check(name)
+            if not fine(check()):
+                raise Trouble(if_not)
 
     def back(old: str) -> None:
         for attempt in range(10):
             try:
                 fleet.put_back(old)
-                wait("back on the old version", lambda x: x.all_on(old), START_UP, fleet.look)
+                wait("back on the old version", lambda x: x.all_on(old), START_UP, look)
                 fleet.finish()
                 return
             except Exception as error:
@@ -150,45 +163,43 @@ def roll(
                 clock.sleep(EVERY)
         raise NeedsAPerson(f"the workers do not come up on {old} either")
 
-    now = fleet.look()
+    now = look()
     if now.came_from:
         say(f"an earlier roll never finished, going back to {now.came_from}")
         back(now.came_from)
         return CLEANED_UP, f"back on {now.came_from}, start again"
     if now.image == new:
         return DONE, "already there"
-    if ringing := ask_alarms():
-        return NOT_STARTED, "already in trouble: " + ", ".join(ringing)
+    if heard := ringing():
+        return NOT_STARTED, "already in trouble: " + ", ".join(heard)
 
     old = now.image
     try:
         say(f"one worker moves from {old} to {new}")
-        fleet.start(old, new)
-        is_new = wait(
-            "one new worker", lambda x: any(w.image == new for w in x.workers), START_UP, fleet.look
-        )
-        fleet.hold()
-        [first] = [w.name for w in is_new.workers if w.image == new]
-        wait(
-            f"ready: {first}",
-            lambda x: any(w.name == first and w.ready for w in x.workers),
-            START_UP,
-            check,
-        )
+        try:
+            fleet.start(old, new)
+        except OSError as error:
+            if not look().came_from:  # someone else was faster, or it never got there
+                return NOT_STARTED, str(error)
+        seen = wait("one new worker", lambda x: any(w.image == new for w in x.workers), START_UP)
+        [first] = [w.name for w in seen.workers if w.image == new]
+        wait(f"ready: {first}", lambda x: first in x.up(new), START_UP)
 
         say(f"watching {first} for {WATCH:.0f} seconds")
-        before = alarms.settled(first)
-        watch(WATCH, first)
+        before = patiently("counting its work", lambda: alarms.settled(first))
+        watch(WATCH, lambda x: first in x.up(new), f"{first} did not stay up")
         # A worker that does nothing raises no alarm, because the others do its share.
-        if (did := alarms.settled(first) - before) < AT_LEAST:
+        did = patiently("counting its work", lambda: alarms.settled(first)) - before
+        if did < AT_LEAST:
             raise Trouble(f"{first} finished {did:.0f} updates, expected at least {AT_LEAST}")
 
         say(f"{first} finished {did:.0f} updates, the others follow")
-        fleet.go_on()
-        wait("everyone on the new version", lambda x: x.all_on(new), START_UP * now.wanted, check)
+        patiently("letting the others follow", fleet.go_on)
+        wait("everyone on the new version", lambda x: x.all_on(new), START_UP * now.wanted)
         say(f"watching all of them for {AFTER:.0f} seconds")
-        watch(AFTER)
-        fleet.finish()
+        # Machines come and go, so one worker may be missing. Two at once is no accident.
+        watch(AFTER, lambda x: len(x.up(new)) >= now.wanted - 1, "two or more workers are not up")
+        patiently("taking the note off", fleet.finish)
         return DONE, f"{now.wanted} workers on {new}"
     except BaseException as why:  # Ctrl-C and a stop signal count too: never leave it half done
         say(f"going back to {old}: {why or type(why).__name__}")
@@ -201,10 +212,16 @@ def roll(
 # The real ones
 
 
+USUAL = {"minReadySeconds": 60, "progressDeadlineSeconds": 600}  # as in k8s/worker.yaml
+A_DAY = {"minReadySeconds": 86_400, "progressDeadlineSeconds": 90_000}
+
+
 class Kubernetes:
     """A Deployment, through kubectl. It is told to replace one worker at a time.
 
-    Only three things are ever changed: the image, whether the rollout is paused, and our note.
+    We change the image, our note, and how long a new worker must have been fine before Kubernetes
+    goes on to the next one. For the first worker that is a day. So Kubernetes itself stops there,
+    and it does so even if this script has died in the meantime.
     """
 
     NOTE = "feedlag/rolling-from"
@@ -229,15 +246,21 @@ class Kubernetes:
             came_from=about["metadata"].get("annotations", {}).get(self.NOTE, ""),
             wanted=about["spec"]["replicas"],
             workers=tuple(
-                self._worker(p) for p in pods["items"] if not p["metadata"].get("deletionTimestamp")
+                self._worker(p)
+                for p in pods["items"]
+                # A pod whose machine is gone, or that was pushed off it, can stay on the list
+                # for days. Its replacement is on the list as well.
+                if not p["metadata"].get("deletionTimestamp")
+                and p["status"].get("phase") not in ("Failed", "Succeeded")
             ),
         )
 
     def start(self, old: str, new: str) -> None:
-        """All or nothing, and only if the version is still the one we saw.
+        """All of it or nothing, and only if the version is still the one we saw.
 
-        The note is written in the same step as the new version. If it came second, a crash in
-        between would leave Kubernetes replacing worker after worker with nobody watching.
+        Any order of separate steps would have a gap in it. If the script died there, either
+        Kubernetes would replace worker after worker with nobody watching, or the next roll would
+        not know that this one was never finished.
         """
         about = self._get("deployment", self._name)
         names = [c["name"] for c in about["spec"]["template"]["spec"]["containers"]]
@@ -246,20 +269,17 @@ class Kubernetes:
         steps = [
             {"op": "test", "path": image, "value": old},
             {"op": "add", "path": note, "value": old},
+            *({"op": "add", "path": f"/spec/{k}", "value": v} for k, v in A_DAY.items()),
             {"op": "replace", "path": image, "value": new},
         ]
         self._patch("json", steps)
 
-    def hold(self) -> None:
-        self._patch("strategic", {"spec": {"paused": True}})
-
     def go_on(self) -> None:
-        self._patch("strategic", {"spec": {"paused": False}})
+        self._patch("strategic", {"spec": USUAL})
 
     def put_back(self, old: str) -> None:
-        """In one step. Un-pausing first would let one more new worker out."""
         pods = {"spec": {"containers": [{"name": self._container, "image": old}]}}
-        self._patch("strategic", {"spec": {"paused": False, "template": pods}})
+        self._patch("strategic", {"spec": {**USUAL, "template": pods}})
 
     def finish(self) -> None:
         self._patch("strategic", {"metadata": {"annotations": {self.NOTE: None}}})
@@ -283,12 +303,14 @@ class Kubernetes:
         return dict(ours)
 
     def _worker(self, pod: dict[str, Any]) -> Worker:
-        states = pod["status"].get("containerStatuses", [])
+        status = pod["status"]
+        # Each container says "ready" too, but nobody corrects that on a machine that is gone.
+        ready = {"type": "Ready", "status": "True"}.items()
         return Worker(
             name=pod["metadata"]["name"],
             image=self._ours(pod["spec"])["image"],
-            ready=bool(states) and all(s["ready"] for s in states),
-            restarts=sum(s["restartCount"] for s in states),
+            ready=any(ready <= c.items() for c in status.get("conditions", [])),
+            restarts=sum(s["restartCount"] for s in status.get("containerStatuses", [])),
         )
 
 
@@ -322,7 +344,10 @@ class WallClock:
 
 def run_kubectl(args: list[str]) -> str:
     program = os.environ.get("KUBECTL", "kubectl").split()
-    done = subprocess.run([*program, *args], capture_output=True, text=True, timeout=60)
+    try:
+        done = subprocess.run([*program, *args], capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired as error:
+        raise OSError("kubectl did not answer for a minute") from error
     if done.returncode:
         raise OSError(done.stderr.strip() or f"kubectl gave {done.returncode}")
     return done.stdout
