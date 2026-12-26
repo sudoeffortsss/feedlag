@@ -357,12 +357,25 @@ class Machine:
 
     text: str
     folder: Path
+    refusals: int = 0  # how often AWS says no before the rights of this machine have arrived
 
     def __post_init__(self) -> None:
         self.store = self.folder / "store"  # what is in the parameter store, one file for each
         self.store.mkdir(exist_ok=True)
+        self.left = self.folder / "refusals"
+        self.left.write_text("no\n" * self.refusals)
+        self.restarts = self.folder / "restarts"  # of AWS's agent: how many refusals were left then
+        (self.folder / "systemctl").write_text(
+            f'#!/bin/bash\ngrep -c no "{self.left}" >> "{self.restarts}"\n'
+        )
+        (self.folder / "systemctl").chmod(0o755)
         (self.folder / "aws").write_text(
             f"""#!/bin/bash
+if [ -s "{self.left}" ]; then
+  sed -i.old 1d "{self.left}"
+  echo "An error occurred (AccessDeniedException)" >&2
+  exit 254
+fi
 file="{self.store}/$(basename "$4")"
 if [ "$2" = get-parameter ]; then
   cat "$file" 2> /dev/null || {{ echo "An error occurred (ParameterNotFound)" >&2; exit 254; }}
@@ -381,7 +394,7 @@ cp "${{value#file://}}" "$file"
             self.text[begin:end].replace("/etc/", f"{home}/etc/").replace("/opt/", f"{home}/opt/")
         )
         (home / "etc").mkdir(parents=True)
-        (home / "part.sh").write_text("set -euo pipefail\nln() { :; }\n" + part)
+        (home / "part.sh").write_text("set -euo pipefail\nln() { :; }\nsleep() { :; }\n" + part)
         env = {**os.environ, "PATH": f"{self.folder}:{os.environ['PATH']}"}
         done = subprocess.run(
             ["bash", str(home / "part.sh")], env=env, capture_output=True, text=True
@@ -412,6 +425,16 @@ def test_the_key_to_our_image_ends_up_in_one_place(cloud: Cloud, tmp_path: Path,
     assert yaml.safe_load(file.read_text()) == {"configs": {"ghcr.io": {"auth": login}}}
     assert file.stat().st_mode & 0o777 == 0o600
     assert "ghp_" not in (home / "said").read_text()  # what it says ends up in a log
+
+
+def test_a_machine_that_is_ahead_of_its_rights_waits(cloud: Cloud, tmp_path: Path) -> None:
+    """A refusal does not mean that there is no key. And AWS's agent is woken once it is over."""
+    machine = Machine(start_scripts(cloud)["worker"], tmp_path, refusals=3)
+    (machine.store / "join-word").write_text("word")
+    (machine.store / "image-token").write_text("ghp_not_a_real_one\n")
+    home = machine.start("early")
+    assert "ghp_not_a_real_one" in (home / "etc/rancher/k3s/registries.yaml").read_text()
+    assert machine.restarts.read_text() == "0\n"
 
 
 def test_a_machine_is_taken_off_the_list_when_it_was_silent_twice(tmp_path: Path) -> None:
