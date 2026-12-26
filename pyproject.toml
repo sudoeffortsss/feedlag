@@ -54,6 +54,7 @@ files = [
   "release",
   "k8s",
   "monitor",
+  "analysis",
   "infra/aws/cost.py",
   "infra/aws/stand_ins.py",
   "infra/aws/test_fake_cloud.py",
@@ -70,7 +71,7 @@ ignore_errors = true
 
 [tool.pytest.ini_options]
 # Not in here: infra/, which builds a pretend cloud and takes minutes. See make infra.
-testpaths = ["tests", "release", "drills", "k8s", "monitor"]
+testpaths = ["tests", "release", "drills", "k8s", "monitor", "analysis"]
 pythonpath = [".", "src"]
 addopts = "-q --strict-markers"
 markers = ["needs_mongod: starts a private mongod on a free port"]
