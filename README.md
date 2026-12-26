@@ -5,7 +5,7 @@ When a version is removed, npm deletes its details. What was recorded here befor
 
 npm says that a package has changed before the details can be fetched. Ask right away and you get
 the copy from before the update, with a friendly 200, or a 404 for a package that was just born. One
-night we asked about 661 updates the moment we heard of them: 245 times it was the older copy,
+night we asked about 685 updates the moment we heard of them: 253 times it was the older copy,
 34 times a 404. feedlag knows which revision it is waiting for, asks again until it has that one,
 and never writes down an older copy.
 
@@ -105,9 +105,10 @@ had named, and two kinds were wrong every time:
   every first version has added everything.
 
 The made-up packages in the tests had neither, because whoever made them up did not know. With the
-rules corrected, the same 4,397 versions give 1 new publisher where there were 143, and 1 added
-script where there were 6. Both were looked at, and both are true. What it names is a fact and not
-a verdict: people do hand packages over.
+rules corrected, the 4,397 versions of the first run give 1 new publisher where there were 143, and
+1 added script where there were 6. Of the 8,990 versions that came out in the whole night, it named 9 for a new
+publisher, a new script or a missing proof of origin. We looked up every one of them in npm's own
+documents, and all 9 are as it says. That is a fact and not a verdict: people do hand packages over.
 
 ## What it does not do
 
@@ -142,5 +143,8 @@ a verdict: people do hand packages over.
 | [`monitor/alarms.yml`](monitor/alarms.yml) | When somebody should look |
 | [`release`](release/) | How a new version goes out, and comes back by itself |
 | [`k8s`](k8s/), [`infra`](infra/) | Where it runs |
+
+On December 26, 2026 that was 6,934 lines of programs, 10,492 of tests and drills, and 2,014 of
+configuration. Generated files and recordings are not counted.
 
 `make env` and `make ci` run every check there is.
