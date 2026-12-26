@@ -154,8 +154,8 @@ MISTAKES = [
     (
         "gives up after three questions",
         "core/waits.py",
-        "MOST_TRIES = 16",
-        "MOST_TRIES = 3",
+        "Kind.MISSING: 16",
+        "Kind.MISSING: 3",
     ),
     (
         "asks again although it already has a newer copy",
