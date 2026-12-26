@@ -19,7 +19,6 @@ from feedlag.adapters.memory import JumpClock
 from feedlag.core import answers
 from feedlag.core.people import People
 from feedlag.onebox import OneBox
-from feedlag.ports import State
 
 from .tape import TapeNpm
 
@@ -52,9 +51,9 @@ def waiting(npm: TapeNpm, clock: JumpClock) -> tuple[Counter[str], int]:
     box.run(npm.start + npm.length + 330)
     count: Counter[str] = Counter()
     for entry in box.ledger.everything():
-        fine = entry.state in (State.RECORDED, State.GONE) and (entry.got_rev or 0) >= (
-            entry.update.rev
-        )
+        # What is really stored, not what the worker says that it stored.
+        held = box.records.load(entry.update.package)
+        fine = held is not None and held["rev"] >= entry.update.rev
         count["right" if fine else entry.state.value] += 1
     return count, npm.questions
 

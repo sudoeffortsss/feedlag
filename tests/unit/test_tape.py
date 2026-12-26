@@ -1,6 +1,7 @@
 """The recorder: what goes on a tape, and that nobody's name does."""
 
 import gzip
+import random
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -12,8 +13,9 @@ from feedlag.adapters.disk import DiskLedger, DiskRaw
 from feedlag.adapters.memory import JumpClock
 from feedlag.onebox import OneBox
 from feedlag.ports import Page, Reply, Update
+from feedlag.worker import Worker
 from tests.fakes.npm import DAY, FakeNpm, document, manifest
-from tools import right_away, tape
+from tools import first_answer, right_away, tape
 
 from .test_whole_run import PEOPLE, START, busy_afternoon
 
@@ -150,3 +152,53 @@ def test_an_hour_cut_out_of_a_run_ends_in_the_same_records(tmp_path: Path, seed:
     assert seen(again) == seen(first)
     ended = {(e.update.package, e.update.rev): e.state for e in ledger.everything()}
     assert {(e.update.package, e.update.rev): e.state for e in again.ledger.everything()} == ended
+
+
+def test_a_worker_that_stores_nothing_gets_everything_wrong(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The count has to look at what is stored, not at what the worker says about it."""
+    monkeypatch.setattr(Worker, "_save", lambda self, fresh: fresh["rev"])
+    made = document("p", 5, {"1.0.0": (DAY, manifest())})
+    lines = [
+        {"k": "start", "at": START, "seq": 100},
+        {"k": "line", "t": 5, "seq": 103, "package": "p", "rev": 5, "gone": False},
+        {"k": "copy", "t": 6, "package": "p", "doc": made},
+    ]
+    path = tmp_path / "t.gz"
+    path.write_bytes(gzip.compress(b"\n".join(orjson.dumps(x) for x in lines)))
+    right_away.main(path)
+    assert "through the pipeline: 1 of 1 wrong" in capsys.readouterr().out
+
+
+def test_the_first_answer_to_one_update_of_every_page(
+    clock: JumpClock,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    raw, npm = DiskRaw(tmp_path), FakeNpm(clock)
+    raw.keep_page([Update("before", 1, 1, False, START - 5)])
+    for n, ready_after in enumerate([0, 0, 30, 0]):
+        npm.change(document(f"p{n}", 4, {"1.0.0": (DAY, manifest())}), START - 90)
+        npm.change(
+            document(f"p{n}", 5, {"1.0.0": (DAY, manifest())}), START, ready_after=ready_after
+        )
+    pages = iter([[0, 0, 0], [2, 2], [1]])
+
+    def sleep(seconds: float) -> None:
+        clock.sleep(seconds)
+        if (page := next(pages, None)) is not None:
+            raw.keep_page([Update(f"p{n}", 5, 7, False, clock.now()) for n in page])
+
+    monkeypatch.setattr(first_answer, "time", SimpleNamespace(time=clock.now, sleep=sleep))
+    out = tmp_path / "answers.jsonl"
+    first_answer.watch(tmp_path, out, 0.001, npm, random.Random(1))
+    lines = [orjson.loads(line) for line in out.read_bytes().splitlines()]
+    assert [(x["package"], x["page"], x["answer"], x["got"]) for x in lines] == [
+        ("p0", 3, "ready", 5),
+        ("p2", 2, "older", 4),
+        ("p1", 1, "ready", 5),
+    ]
+    assert first_answer.main(["count", str(out)]) == 0
+    assert "1 of them, 33%, did not get what had been announced" in capsys.readouterr().out
