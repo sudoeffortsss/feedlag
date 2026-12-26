@@ -128,6 +128,12 @@ MISTAKES = [
         'came_before = max(so_far, key=lambda y: so_far[y]["at"])',
     ),
     (
+        "overlooks whoever takes the name of npm's placeholder",
+        "core/record.py",
+        'versions.sort(key=lambda x: (x["at"], x["v"]))',
+        'versions.sort(key=lambda x: (x["v"] != PLACEHOLDER, x["at"], x["v"]))',
+    ),
+    (
         "forgets what a removed package looked like",
         "core/changes.py",
         'merged["versions"], merged["owners"] = old["versions"], old["owners"]',

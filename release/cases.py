@@ -132,6 +132,10 @@ def story() -> Tape:
     both = {"1.0.0": v(90 * DAY, script=True), "2.0.0": v(30 * DAY)}
     then("fix-for-an-old-branch", both, {**both, "1.0.1": v(-600, script=True)})
 
+    # npm puts an empty 0.0.0-stage into new packages, and we leave it out. Here somebody else did,
+    # into an old one and with a script in it.
+    then("no-placeholder-of-npms", two, {**two, "0.0.0-stage": v(-600, script=True)})
+
     # Taken down, and published again an hour later.
     tape.copy(0, "gone-and-back", 5, two)
     tape.feed(10, "gone-and-back", 5)
