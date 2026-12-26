@@ -1,0 +1,44 @@
+# Breaking it on purpose
+
+One command starts the whole pipeline on this machine, breaks one thing for real while it is
+working, waits until it has recovered, and then counts what is missing.
+
+```bash
+python -m drills kill-worker --times 20
+```
+
+It prints one line: when, what was broken, how many updates were caught in it, how many seconds until
+the last of those was done, and how many updates were lost. `python -m drills --help` has all the options. `--speed 10`
+makes every wait ten times shorter, for trying things out.
+
+| Drill | What really happens |
+|---|---|
+| `kill-worker` | `kill -9` on a worker that has an update in its hands |
+| `freeze-worker` | a worker is stopped in the middle of a step for longer than the queue waits for it. When it wakes up, somebody else has finished its update |
+| `kill-poller` | `kill -9` on the poller just after npm handed it a page, so it dies between two of its four steps |
+| `stop-database` | `kill -9` on MongoDB, and nothing there for two minutes |
+| `npm-busy` | npm answers 429 and "come back in 60 seconds" to every question, for five minutes |
+| `kill-everything` | the poller, the workers and the database get `kill -9` in the same moment |
+
+`kill-everything` is not a power cut. The operating system lives on and still writes to disk what it
+was given. To see what a real power cut does, the machine itself has to go.
+
+## What runs
+
+The programs are the real ones, each in its own process: `feedlag poll`, `feedlag work`, MongoDB. npm
+is played by a small server that says what npm would say, late documents, 404s for new packages and
+all, in the proportions we measured on 2026-12-24. The queue and the ledger are files on this machine.
+With `--aws` they are SQS and DynamoDB, on a stand-in that keeps them in memory.
+
+## How we know that nothing was lost
+
+Three ways of looking, and none of them trusts the others:
+
+1. Every line taken from the feed has come to an end in the ledger.
+2. For every package npm lists, we hold that revision or a newer one.
+3. Ask npm for every document again, build its record from nothing, and compare it with ours.
+
+A check that cannot fail proves nothing. So there is a control group: `--careless` uses a worker that
+takes each message off the queue before the work is done, which is the usual mistake, and the same
+drill has to catch it. The tests also take one line out of the ledger, take one record out of the
+database, and change one word in another, and expect to hear about it each time.
