@@ -12,7 +12,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Iterable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -30,10 +30,23 @@ class _File:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._turn = threading.RLock()
         self._db = sqlite3.connect(path, timeout=60, isolation_level=None, check_same_thread=False)
-        self._db.execute("PRAGMA journal_mode = WAL")
+        self._write_ahead()
         self._db.execute("PRAGMA synchronous = FULL")
         self._db.execute("PRAGMA fullfsync = ON")  # a Mac's disk keeps writes to itself otherwise
         self._db.executescript(tables)
+
+    def _write_ahead(self) -> None:
+        """Readers and a writer at the same time. The file remembers it once it has been said.
+
+        Programs that open a new file in the same moment get in each other's way here, and for this
+        one step SQLite does not wait on its own.
+        """
+        for _ in range(200):
+            with suppress(sqlite3.OperationalError):
+                self._db.execute("PRAGMA journal_mode = WAL")
+                return
+            time.sleep(0.05)
+        raise TimeoutError("another program has had this file to itself for ten seconds")
 
     @contextmanager
     def change(self) -> Iterator[sqlite3.Connection]:
