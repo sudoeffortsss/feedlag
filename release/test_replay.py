@@ -197,7 +197,9 @@ def test_a_version_with_a_mistake_is_stopped(
         capture_output=True,
         text=True,
     )
-    assert done.returncode == 1, done.stdout + done.stderr
+    said = done.stdout + done.stderr
+    assert done.returncode == 1, said
+    assert "lines are different" in said or "NotFinished" in said, said  # and not a broken copy
 
 
 def test_the_version_without_a_mistake_is_not() -> None:
