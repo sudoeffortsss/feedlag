@@ -1,0 +1,65 @@
+# When somebody should look. Prometheus reads this file; k8s/put.sh brings it to the cluster.
+#
+# There is no alarm on single errors. Errors are normal here: npm answers "not yet" all the time.
+# What must not happen is that an update is due and nobody looks at it. That raises no error at all,
+# the update just stays where it is. So most of these are about time, not about counts.
+#
+# The first four ring within five minutes, because a new version is watched for that long.
+groups:
+  - name: feedlag
+    rules:
+      - alert: UpdatesOverdue
+        expr: max(feedlag_overdue_seconds) > 120
+        for: 1m
+        annotations:
+          summary: An update was due {{ $value | humanizeDuration }} ago and nobody looked at it.
+          look: Are the workers alive, and the queue? Is there more to do than we may ask npm for?
+
+      - alert: FeedNotRead
+        expr: time() - max(feedlag_feed_read_time_seconds) > 150
+        for: 1m
+        annotations:
+          summary: Our place in the feed has not moved for {{ $value | humanizeDuration }}.
+          look: The log of the poller says whether npm is down or the poller stopped on purpose.
+
+      - alert: NobodyIsLooking
+        expr: absent(feedlag_overdue_seconds)
+        for: 3m
+        annotations:
+          summary: The status program is gone, so the two alarms above cannot ring.
+
+      - alert: WorkersFail
+        expr: sum(rate(feedlag_crashes_total[5m])) > 0.1
+        for: 2m
+        annotations:
+          summary: Workers give up on {{ $value | humanize }} updates a second.
+          look: The database, or a mistake of ours. The updates are safe, they are tried again.
+
+      - alert: UpdatesLost
+        expr: max(feedlag_lost) > 0
+        annotations:
+          summary: The last comparison with npm could not account for {{ $value }} updates.
+          look: feedlag check prints which ones.
+
+      - alert: NotCompared
+        expr: time() - max(feedlag_last_check_time_seconds > 0) > 93600
+        annotations:
+          summary: Nobody has compared our records with npm for {{ $value | humanizeDuration }}.
+
+      - alert: FeedLinesUnreadable
+        expr: sum(increase(feedlag_feed_lines_unreadable_total[1h])) > 0
+        annotations:
+          summary: npm sent lines that make no sense to us. They were left out.
+          look: The log of the poller has the lines. npm may have changed the format.
+
+      - alert: ManySetAside
+        expr: sum(increase(feedlag_updates_settled_total{state="parked"}[1h])) > 20
+        annotations:
+          summary: "{{ $value | humanize }} updates were set aside in an hour. A few a day are normal."
+          look: feedlag parked says why.
+
+      - alert: TooManyRequests
+        expr: sum(increase(feedlag_npm_requests_total[1d])) * 30 > 4500000
+        for: 1h
+        annotations:
+          summary: At this pace we ask npm {{ $value | humanize }} times a month. It draws the line at 5 million.
