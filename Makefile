@@ -63,9 +63,10 @@ workflows:
 	actionlint
 
 # Releases on the real control plane of Kubernetes. Needs kwok, kubectl and six minutes, so it is not
-# part of `ci`. GitHub does this one and the next with every push.
+# part of `ci`. GitHub does this one and the next with every push. It ends with the first failure: the
+# rest would wait for a cluster that is broken, and pytest gives its reasons only at the end.
 cluster:
-	$(PY) -m pytest release/try_on_kubernetes.py
+	$(PY) -m pytest -x release/try_on_kubernetes.py
 
 # Needs Docker.
 image:
