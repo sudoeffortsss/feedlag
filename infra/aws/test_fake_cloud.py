@@ -82,6 +82,10 @@ provider "aws" {
 """
 NOT_THERE = "-exclude=aws_budgets_budget.month"  # it knows too little about budgets
 
+# Where make keeps the AWS plugin. Without make it would be fetched again each time, all 740 MB, and
+# pytest keeps the folders of the last three runs.
+PLUGINS = Path(os.environ.get("TF_PLUGIN_CACHE_DIR", Path.home() / ".cache/feedlag/tofu/plugins"))
+
 
 @dataclass
 class Cloud:
@@ -96,6 +100,7 @@ class Cloud:
             "AWS_ACCESS_KEY_ID": "local",
             "AWS_SECRET_ACCESS_KEY": "local",
             "TF_DATA_DIR": str(self.folder / "data"),
+            "TF_PLUGIN_CACHE_DIR": str(PLUGINS),
             **{f"TF_VAR_{k}": v for k, v in GIVEN.items()},
         }
         return subprocess.run(
@@ -118,6 +123,7 @@ class Cloud:
 @pytest.fixture(scope="module")
 def cloud(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Cloud]:
     folder = tmp_path_factory.mktemp("cloud")
+    PLUGINS.mkdir(parents=True, exist_ok=True)
     subprocess.run(["bash", str(ROOT / "infra/aws/pack-outside.sh")], check=True)
     for part in ("infra/aws", "k8s", "monitor", "release"):
         shutil.copytree(ROOT / part, folder / part)
