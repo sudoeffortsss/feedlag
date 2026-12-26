@@ -42,9 +42,10 @@ def main(argv: list[str] | None = None) -> int:
         format="%(asctime)s %(name)s %(message)s", level=logging.INFO, stream=sys.stderr
     )
     stop: list[bool] = []
-    for sent in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):  # the last one: the window closed
-        if signal.getsignal(sent) is not signal.SIG_IGN:  # under nohup that is wanted
-            signal.signal(sent, lambda *_: stop.append(True))
+    if given.command in ("local", "poll", "work", "status"):  # the others just end
+        for sent in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):  # HUP: the window was closed
+            if signal.getsignal(sent) is not signal.SIG_IGN:  # under nohup that is wanted
+                signal.signal(sent, lambda *_: stop.append(True))
 
     if given.command == "local":
         return local.run(

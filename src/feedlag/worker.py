@@ -174,23 +174,29 @@ def work(worker: Worker, stop: Sequence[bool], *, at_once: int = 8, idle: float 
 
     Almost all the time goes into waiting for npm, so threads are enough here.
     """
+    told, one_at_a_time = set[type[Exception]](), threading.Lock()
+
+    def complain(what: str, error: Exception) -> None:
+        """The whole story the first time. After that one line, or an outage would fill the disk."""
+        metrics.CRASHES.inc()
+        with one_at_a_time:
+            log.warning("%s: %r", what, error, exc_info=type(error) not in told)
+            told.add(type(error))
 
     def loop() -> None:
         while not stop:
             try:
                 jobs = worker.queue.take(1)
-            except Exception:
+            except Exception as error:
                 # This thread has to live on. A thread that ends here is missed by nobody.
-                metrics.CRASHES.inc()
-                log.exception("could not ask the queue for work")
+                complain("could not ask the queue for work", error)
                 jobs = []
             for job in jobs:
                 try:
                     worker.handle(job)
-                except Exception:
+                except Exception as error:
                     # Nothing was marked as finished, so the queue will hand this one out again.
-                    metrics.CRASHES.inc()
-                    log.exception("could not finish %s %s", job.update.package, job.update.rev)
+                    complain(f"could not finish {job.update.package} {job.update.rev}", error)
             if not jobs:
                 worker.clock.sleep(idle)
 

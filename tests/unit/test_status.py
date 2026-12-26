@@ -180,11 +180,18 @@ def test_a_crowd_costs_the_same_as_one(
 def test_the_database_being_away_is_not_the_end_of_the_page(
     page: status.Page, box: OneBox, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ask = Visitor(page)
-    monkeypatch.setattr(box.records, "latest_changes", lambda most: 1 / 0)
-    assert ask("/status.json")[0] == 503
-    assert ask("/")[0] == 200
-    monkeypatch.undo()
+    ask, tried = Visitor(page), []
+
+    def away(most: int) -> None:
+        tried.append(most)
+        raise ConnectionError("no database")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(box.records, "latest_changes", away)
+        assert [ask("/status.json")[0] for _ in range(5)] == [503] * 5
+        assert ask("/")[0] == 200
+    assert len(tried) == 1  # asking a dead database takes half a minute, so not one by one
+    monkeypatch.setattr(status, "KEEP", 0)
     assert ask("/status.json")[0] == 200
 
 

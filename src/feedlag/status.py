@@ -153,6 +153,7 @@ class Page:
     ) -> None:
         self.ledger, self.queue, self.records, self.clock = ledger, queue, records, clock
         self._turn, self._answer, self._made = threading.Lock(), b"", -KEEP
+        self._failed = -KEEP
         self._html = files("feedlag").joinpath("page/index.html").read_bytes()
         page = self
 
@@ -162,8 +163,8 @@ class Page:
             def do_GET(self) -> None:
                 try:
                     status, kind, body = page.answer(self.path)
-                except Exception:
-                    log.exception("could not answer %s", self.path[:200])
+                except Exception as error:
+                    log.warning("could not answer %s: %r", self.path[:200], error)
                     status, kind, body = 503, "text/plain", b"try again in a moment\n"
                 self.send_response(status)
                 self.send_header("Content-Type", kind)
@@ -199,9 +200,15 @@ class Page:
 
     def _snapshot(self) -> bytes:
         with self._turn:  # one makes the answer, the others wait for it and share it
+            if time.monotonic() - self._failed < KEEP:
+                raise ConnectionError("it did not work a moment ago")  # nobody waits for that twice
             if time.monotonic() - self._made >= KEEP:
                 now = self.clock.now()
-                made = snapshot(self.ledger, self.queue, self.records, now)
+                try:
+                    made = snapshot(self.ledger, self.queue, self.records, now)
+                except Exception:
+                    self._failed = time.monotonic()
+                    raise
                 self._answer, self._made = orjson.dumps(made), time.monotonic()
             return self._answer
 

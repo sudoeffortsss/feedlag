@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from pymongo import MongoClient
-from pymongo.errors import OperationFailure
+from pymongo.errors import OperationFailure, ServerSelectionTimeoutError
 
 from .config import DISK
 
@@ -81,7 +81,7 @@ class Program:
 
     def stop(self, patience: float = 30.0) -> None:
         if self.alive:
-            self.process.terminate()
+            self.process.terminate()  # a second time does no harm
             try:
                 self.process.wait(patience)
             except subprocess.TimeoutExpired:
@@ -128,7 +128,11 @@ def run(home: Path, stop: Sequence[bool], *, workers: int, per_second: float, po
                 program.keep_going()
             time.sleep(0.25)
     finally:
-        for program in [*([check] if check else []), *reversed(programs)]:  # the database last
+        database, others = programs[:1], [*programs[1:], *([check] if check else [])]
+        for program in others:  # all of them at once, each may still have something in its hands
+            if program.alive:
+                program.process.terminate()
+        for program in [*others, *database]:
             program.stop()
     print("stopped", flush=True)
     return 0
@@ -179,12 +183,15 @@ def start_database(home: Path, programs: list[Program]) -> str:
     command = [mongod, "--dbpath", str(data), "--port", str(port), "--bind_ip", "127.0.0.1"]
     # One member is enough here, but a write that waits for a majority needs a replica set.
     command += ["--quiet", "--replSet", "rs0", "--wiredTigerCacheSizeGB", "0.25"]
-    programs.append(Program("database", command, home, {}))
+    database = Program("database", command, home, {})
+    programs.append(database)
     uri = f"mongodb://127.0.0.1:{port}/?directConnection=true"
     client: MongoClient[dict[str, Any]] = MongoClient(uri, serverSelectionTimeoutMS=30_000)
     member = {"_id": "rs0", "members": [{"_id": 0, "host": f"127.0.0.1:{port}"}]}
     try:
         client.admin.command("replSetInitiate", member)
+    except ServerSelectionTimeoutError:
+        raise SystemExit(f"the database did not start, {database.log} says why") from None
     except OperationFailure:  # it was set up before, on another port
         old = client.admin.command("replSetGetConfig")["config"]
         again = old | {"version": old["version"] + 1, "members": member["members"]}

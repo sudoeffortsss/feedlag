@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from pymongo.errors import ServerSelectionTimeoutError
 
 from feedlag import cli, local
 from feedlag.adapters.disk import DiskLedger, DiskQueue
@@ -80,6 +81,28 @@ def test_too_few_requests_for_the_feed_alone(
     with pytest.raises(SystemExit):
         cli.main(["local", "--home", str(tmp_path), "--per-second", per_second])
     assert "must be more than 0.25" in capsys.readouterr().err
+
+
+def test_a_check_can_be_interrupted(home: Path) -> None:
+    """Only the programs that run for ever stop politely. Ctrl-C ends the others on the spot."""
+    before = signal.getsignal(signal.SIGINT)
+    cli.main(["parked"])
+    assert signal.getsignal(signal.SIGINT) is before
+
+
+def test_a_database_that_does_not_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MONGOD", "/usr/bin/false")
+
+    class Nobody:
+        def __init__(self, *_: object, **__: object) -> None:
+            self.admin = self
+
+        def command(self, *_: object) -> None:
+            raise ServerSelectionTimeoutError
+
+    monkeypatch.setattr(local, "MongoClient", Nobody)
+    with pytest.raises(SystemExit, match=r"did not start, .*database\.log says why"):
+        cli.main(["local", "--home", str(tmp_path), "--port", str(local.free_port())])
 
 
 def test_a_taken_port_is_said_before_anything_starts(tmp_path: Path) -> None:

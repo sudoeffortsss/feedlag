@@ -52,7 +52,10 @@ def counting(services: Services) -> Iterator[None]:
     finally:
         over.set()
         helper.join()
-        write_down()
+        try:
+            write_down()
+        except Exception:
+            log.exception("the requests of the last half minute are not counted")
 
 
 def poll(services: Services, stop: Sequence[bool]) -> None:

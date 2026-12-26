@@ -397,7 +397,9 @@ def test_an_update_put_back_by_hand_starts_counting_again(
     assert (line(box).times("missing"), line(box).reason) == (0, "")
 
 
-def test_a_queue_that_hiccups_does_not_cost_a_thread(box: OneBox) -> None:
+def test_a_queue_that_hiccups_does_not_cost_a_thread(
+    box: OneBox, caplog: pytest.LogCaptureFixture
+) -> None:
     """A thread that ends is missed by nobody: the others go on, only slower."""
     stop: list[bool] = []
     alive: set[int] = set()
@@ -418,6 +420,8 @@ def test_a_queue_that_hiccups_does_not_cost_a_thread(box: OneBox) -> None:
     worker.queue = Hiccup(box.clock)
     work(worker, stop, at_once=4)
     assert len(alive) == 4
+    stories = [bool(r.exc_info) for r in caplog.records]
+    assert sorted(stories) == [False, False, True]  # the whole story once, one line after that
 
 
 def test_after_a_day_without_workers_nothing_is_too_old(
