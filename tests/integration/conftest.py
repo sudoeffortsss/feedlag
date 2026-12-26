@@ -42,7 +42,6 @@ def mongo_uri() -> Iterator[str]:
     server = subprocess.Popen(
         [MONGOD, "--dbpath", home, "--port", str(port), "--bind_ip", "127.0.0.1", "--quiet",
          "--replSet", "rs0", "--wiredTigerCacheSizeGB", "0.25"],
-        stdout=subprocess.DEVNULL,
     )  # fmt: skip
     uri = f"mongodb://127.0.0.1:{port}/?directConnection=true"
     try:
