@@ -217,11 +217,13 @@ function bars(id, rows, none) {
 let last = null
 function show(s) {
   last = s
-  const fresh = s.read_at !== null && s.at - s.read_at < 120
-  $('dot').className = `dot ${fresh ? 'good' : 'bad'}`
-  $('state').textContent = s.read_at === null ? 'Not started yet' : fresh
-    ? `Running. The feed was read ${lasted(s.at - s.read_at)} ago.`
-    : `Something is wrong: the feed was last read ${lasted(s.at - s.read_at)} ago.`
+  // Reading the feed alone is not running. Two minutes late is where the alarm rings, too.
+  const fresh = s.read_at !== null && s.at - s.read_at < 120, behind = s.overdue > 120
+  $('dot').className = `dot ${fresh && !behind ? 'good' : 'bad'}`
+  $('state').textContent = s.read_at === null ? 'Not started yet' : !fresh
+    ? `Something is wrong: the feed was last read ${lasted(s.at - s.read_at)} ago.`
+    : behind ? `Behind: an update was due ${lasted(s.overdue)} ago, and nobody has looked at it yet.`
+    : `Running. The feed was read ${lasted(s.at - s.read_at)} ago.`
 
   const check = s.checks[0]
   $('lost').textContent = check ? count(check.lost) : 'not yet'

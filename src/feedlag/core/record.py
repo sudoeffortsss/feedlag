@@ -20,7 +20,7 @@ RUNS_ON_INSTALL = ("preinstall", "install", "postinstall")
 # npm puts this version there itself while the first one of a new package waits for somebody to
 # approve it (https://docs.npmjs.com/staged-publishing). Nobody wrote it, so it is not a version to
 # compare with: the first real one would seem to have added everything that is in it. On December
-# 26, 2026 it was in 1,317 of the 2,288 packages that had changed within the hour.
+# 26, 2026 it was in 1,475 of the 2,560 packages that were recorded within one hour.
 #
 # Anybody could give a version of theirs this name, to be overlooked. So it only counts as npm's own
 # where npm puts it, before every other version, and if it does nothing on install. When it was
