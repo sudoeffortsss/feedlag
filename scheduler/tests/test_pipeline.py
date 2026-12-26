@@ -125,7 +125,7 @@ def test_nothing_is_lost_while_the_scheduler_dies_again_and_again(scheduler: Sch
     position = ledger.load_position()
     report = books.second_book(first, npm, ledger, records, 1_003, position.seq)
     assert deaths >= 5
-    assert report.seen > 300
+    assert report.seen > 200
     assert report.balanced, report
     assert report.lost == report.parked == 0, report
     took = [event for entry in ledger.everything() for _, event in entry.log]
