@@ -64,8 +64,11 @@ groups:
       # counted here, so this rings late. That does no harm, because npm's line is about a whole
       # month. Three workers and the poller may ask 3.25 times a second. If they really did, it
       # would ring on the fourth day, after a million questions.
+      # It goes on for days after the last question too many, whatever version is running. So
+      # release/roll.py does not wait for it.
       - alert: TooManyRequests
         expr: sum(increase(feedlag_npm_requests_total[7d])) / 7 * 30 > 4500000
         for: 1h
+        labels: {stops_a_release: "no"}
         annotations:
           summary: In the last seven days we asked npm as often as {{ $value | humanize }} times a month. It draws the line at 5 million.

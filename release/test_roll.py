@@ -614,6 +614,7 @@ def test_only_alarms_that_fire_count(prometheus: tuple[r.Prometheus, dict[str, A
             {"labels": {"alertname": "FeedIsQuiet"}, "state": "firing"},
             {"labels": {"alertname": "FeedIsQuiet"}, "state": "firing"},
             {"labels": {"alertname": "MaybeSoon"}, "state": "pending"},
+            {"labels": {"alertname": "NotOurs", "stops_a_release": "no"}, "state": "firing"},
         ]
     }
     assert real.ringing() == ["FeedIsQuiet"]

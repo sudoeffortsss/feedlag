@@ -358,8 +358,9 @@ class Prometheus:
         self.url = url.rstrip("/")
 
     def ringing(self) -> list[str]:
-        found = self._ask("alerts", {})["alerts"]
-        return sorted({a["labels"]["alertname"] for a in found if a["state"] == "firing"})
+        """Without those that say nothing about a version. monitor/alarms.yml marks them."""
+        found = [a["labels"] for a in self._ask("alerts", {})["alerts"] if a["state"] == "firing"]
+        return sorted({x["alertname"] for x in found if x.get("stops_a_release") != "no"})
 
     def done_by(self, pod: str) -> float:
         # A worker only moves the first of these two, and a poller only the second.

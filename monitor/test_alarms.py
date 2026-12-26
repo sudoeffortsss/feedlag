@@ -35,8 +35,14 @@ def test_every_number_in_an_alarm_is_reported(alarm: dict[str, Any], reported: s
 
 @pytest.mark.parametrize("alarm", ALARMS, ids=lambda a: a["alert"])
 def test_every_alarm_says_what_is_wrong(alarm: dict[str, Any]) -> None:
-    assert set(alarm) <= {"alert", "expr", "for", "annotations"}
+    assert set(alarm) <= {"alert", "expr", "for", "labels", "annotations"}
     assert alarm["annotations"]["summary"].endswith(".")
+
+
+def test_a_release_waits_for_all_of_them_but_one() -> None:
+    """Another version cannot take back what we asked npm in the last seven days."""
+    labels = {a["alert"]: a["labels"] for a in ALARMS if "labels" in a}
+    assert labels == {"TooManyRequests": {"stops_a_release": "no"}}
 
 
 @pytest.mark.parametrize(

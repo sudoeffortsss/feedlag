@@ -31,7 +31,8 @@ tests:
       - eval_time: 304h
         alertname: TooManyRequests
         exp_alerts:
-          - exp_annotations:
+          - exp_labels: {stops_a_release: "no"}
+            exp_annotations:
               summary: In the last seven days we asked npm as often as 4.52M times a month. It draws the line at 5 million.
 
   - name: a program in its first week asks as fast as it may
@@ -43,5 +44,6 @@ tests:
       - eval_time: 96h
         alertname: TooManyRequests
         exp_alerts:
-          - exp_annotations:
+          - exp_labels: {stops_a_release: "no"}
+            exp_annotations:
               summary: In the last seven days we asked npm as often as 4.814M times a month. It draws the line at 5 million.
