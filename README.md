@@ -86,7 +86,7 @@ disappear. npm deletes the details of a removed version. Here they stay.
 | [`src/feedlag/adapters`](src/feedlag/adapters) | SQS, DynamoDB, S3 and MongoDB, and the same things in one folder or in memory. All of them pass the same tests |
 | [`scheduler`](scheduler/) | Our own queue in C++, in place of SQS |
 | [`drills`](drills/) | Breaking it on purpose, and counting |
-| [`monitor`](monitor/) | When somebody should look |
+| [`monitor/alarms.yml`](monitor/alarms.yml) | When somebody should look |
 | [`release`](release/) | How a new version goes out, and comes back by itself |
 | [`k8s`](k8s/), [`infra`](infra/) | Where it runs |
 | [`compare`](compare/) | The same work on two other clouds |

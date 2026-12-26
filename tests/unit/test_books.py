@@ -180,6 +180,15 @@ def test_what_was_never_heard_is_taken_in_by_the_check(box: OneBox, npm: FakeNpm
     assert box.ledger.reports("books", 1)[0]["behind_npm"] == [("a", 5, 0)]
 
 
+def test_a_feed_that_has_nothing_to_show_does_not_hold_up_the_check(
+    box: OneBox, npm: FakeNpm
+) -> None:
+    publish(npm, "a", 5, START + 1)
+    box.run(START + 60)
+    npm.lines.clear()
+    assert both(box).checked_with_npm == 0
+
+
 def test_the_summary_is_small_and_plain(box: OneBox, npm: FakeNpm) -> None:
     for n in range(50):
         publish(npm, f"p{n}", 5, START + 1)

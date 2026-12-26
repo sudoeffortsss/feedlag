@@ -465,6 +465,16 @@ def test_put_back_after_a_day_it_gets_a_whole_new_day(
     assert (line(box).state, line(box).tries) == (State.RECORDED, 2)
 
 
+def test_a_drill_makes_every_wait_shorter(box: OneBox, npm: FakeNpm, clock: JumpClock) -> None:
+    update = npm.change(pad(5), START, ready_after=10 * DAY)
+    box.queue.put([update], 0)
+    worker = box.worker()
+    worker._shorten = lambda seconds: seconds / 10
+    [job] = box.queue.take(1)
+    worker.handle(job)
+    assert (line(box).next_at, box.queue.next_at()) == (START + 6, START + 6)
+
+
 class NeverMyTurn(MemoryRecords):
     def save(self, record: Record, expected_rev: int | None) -> bool:
         return False

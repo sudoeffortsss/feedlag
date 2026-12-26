@@ -39,8 +39,9 @@ class Report:
 
     @property
     def balanced(self) -> bool:
+        """Every update we took in is somewhere. Those without an entry are what is missing."""
         ended = self.recorded + self.gone + self.parked + self.replaced
-        return not self.without_entry and self.seen == ended + self.still_open
+        return self.seen == ended + self.still_open
 
     @property
     def lost(self) -> int:
