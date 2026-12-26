@@ -38,7 +38,7 @@ class _Quiet(ThreadingHTTPServer):
 
 
 class NpmServer:
-    def __init__(self, npm: Npm, *, speed: float = 1.0) -> None:
+    def __init__(self, npm: Npm, *, speed: float = 1.0, address: str = "127.0.0.1") -> None:
         self.npm, self.speed = npm, speed
         self.busy: str | None = None  # while set, every document is refused with this Retry-After
         self.reachable = threading.Event()  # while cleared, questions arrive and nothing comes back
@@ -62,8 +62,8 @@ class NpmServer:
 
             def log_message(self, format: str, *args: Any) -> None: ...
 
-        self._http = _Quiet(("127.0.0.1", 0), Handler)
-        root = f"http://127.0.0.1:{self._http.server_port}"
+        self._http = _Quiet((address, 0), Handler)
+        root = f"http://{address}:{self._http.server_port}"
         self.feed, self.documents = f"{root}/registry/_changes", root
 
     def __enter__(self) -> NpmServer:
