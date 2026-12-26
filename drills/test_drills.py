@@ -121,7 +121,7 @@ def recorded(world: SimpleNamespace) -> str:
 
 def test_an_afternoon_without_trouble_has_nothing_to_report() -> None:
     found = verdict(afternoon())
-    assert (found.lost, found.wrong) == ([], [])
+    assert (found.lost, found.wrong, found.unkept) == ([], [], [])
     assert found.updates > 1_000
 
 
@@ -156,6 +156,19 @@ def test_the_right_revision_with_the_wrong_content_is_noticed() -> None:
     world.records.packages[package]["owners"] = ["somebody else"]
     found = verdict(world)
     assert (found.lost, found.wrong) == ([], [package])
+
+
+@pytest.mark.parametrize("damage", ["gone", "half of it"])
+def test_a_record_that_was_not_kept_is_noticed(damage: str) -> None:
+    world = afternoon()
+    package = recorded(world)
+    key = (package, world.records.packages[package]["rev"])
+    if damage == "gone":
+        del world.raw.kept_records[key]
+    else:
+        world.raw.kept_records[key]["versions"].pop()
+    found = verdict(world)
+    assert (found.lost, found.wrong, found.unkept) == ([], [], [key])
 
 
 def test_a_change_named_twice_is_noticed() -> None:
@@ -203,7 +216,7 @@ def test_a_poller_that_leaves_an_update_behind_is_noticed(
 @real_programs
 def test_killed_workers_lose_nothing(tmp_path: Path) -> None:
     result = run(DRILLS["kill-worker"], tmp_path, Setup(speed=20), times=2)
-    assert (result.lost, result.wrong) == (0, 0)
+    assert (result.lost, result.wrong, result.unkept) == (0, 0, 0)
     assert result.caught >= 2
     assert result.recovered_in is not None
     assert 100 < result.recovered_in < 400  # the queue gives an update back after 180 seconds
@@ -212,6 +225,14 @@ def test_killed_workers_lose_nothing(tmp_path: Path) -> None:
 @real_programs
 def test_a_careless_worker_is_caught(tmp_path: Path) -> None:
     """The same drill, but the message is taken off the queue before the work is done."""
-    result = run(DRILLS["kill-worker"], tmp_path, Setup(speed=20, careless=True), times=2)
+    result = run(DRILLS["kill-worker"], tmp_path, Setup(speed=20, bad="careless"), times=2)
     assert result.lost >= 2
     assert result.recovered_in is None
+
+
+@real_programs
+def test_a_hasty_worker_is_caught(tmp_path: Path) -> None:
+    """It loses no update. But it dies before it has kept what it called done."""
+    result = run(DRILLS["kill-worker"], tmp_path, Setup(speed=20, bad="hasty"), times=3)
+    assert (result.lost, result.wrong) == (0, 0)
+    assert result.unkept >= 1

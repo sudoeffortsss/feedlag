@@ -38,6 +38,7 @@ def main() -> int:
     cli.add_argument("--workers", type=int, default=3)
     cli.add_argument("--seed", type=int, default=1, help="for the traffic and the moments")
     cli.add_argument("--careless", action="store_true", help="use the worker that must fail this")
+    cli.add_argument("--hasty", action="store_true", help="use one that keeps records too late")
     cli.add_argument("--aws", action="store_true", help="queue and ledger on a stand-in for AWS")
     cli.add_argument("--scheduler", type=Path, help="use this binary in place of the queue")
     cli.add_argument("--tape", type=Path, help="recorded traffic, see tools/tape.py")
@@ -50,7 +51,7 @@ def main() -> int:
     setup = Setup(
         workers=given.workers,
         speed=given.speed,
-        careless=given.careless,
+        bad="careless" if given.careless else "hasty" if given.hasty else "",
         aws=given.aws,
         scheduler=given.scheduler,
         tape=given.tape,
@@ -71,7 +72,8 @@ def main() -> int:
         line |= result.body()
         with given.save.open("a") as file:
             file.write(json.dumps(line) + "\n")
-    clean = result.recovered_in is not None and not result.lost and not result.wrong
+    clean = result.recovered_in is not None
+    clean &= not (result.lost or result.wrong or result.unkept)
     if clean and not given.keep:
         shutil.rmtree(home)
     else:

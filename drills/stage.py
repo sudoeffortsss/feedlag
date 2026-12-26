@@ -36,7 +36,7 @@ class Setup:
 
     workers: int = 3
     speed: float = 1.0
-    careless: bool = False  # use the worker that must fail
+    bad: str = ""  # "careless" or "hasty": use a worker that must fail
     aws: bool = False  # the queue and the ledger on a stand-in for AWS, not in files here
     scheduler: Path | None = None  # our own scheduler in place of the queue
     tape: Path | None = None  # recorded npm traffic in place of the made-up kind
@@ -47,7 +47,7 @@ class Setup:
         return SILENCE if self.scheduler else HOLD
 
     def __str__(self) -> str:
-        workers = f"{self.workers}{' careless' if self.careless else ''} workers"
+        workers = f"{self.workers} {self.bad} workers".replace("  ", " ")
         queue = "our scheduler" if self.scheduler else "SQS (stand-in)" if self.aws else "a file"
         ledger = "DynamoDB (stand-in)" if self.aws else "a file"
         npm = "recorded" if self.tape else "made up"
@@ -101,7 +101,7 @@ class Stage:
         while (position := self.ledger.load_position()) is None:
             time.sleep(0.05)
         self.began = position.began
-        work = [*OURS, "careless"] if self.setup.careless else [*REAL, "work"]
+        work = [*OURS, self.setup.bad] if self.setup.bad else [*REAL, "work"]
         names = [f"worker-{n}" for n in range(1, self.setup.workers + 1)]
         self.workers = [self._run(name, work, env) for name in names]
         self._keeper = threading.Thread(target=self._keep_going, daemon=True)

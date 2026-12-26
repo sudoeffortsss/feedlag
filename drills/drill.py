@@ -34,6 +34,7 @@ class Result:
     updates: int
     lost: int
     wrong: int  # recorded, but not what npm says
+    unkept: int  # done, but no good copy of the record was kept
     parked: int  # set aside, with the reason
     running: str
     speed: float
@@ -49,7 +50,8 @@ class Result:
             time.strftime("%Y-%m-%d %H:%M:%SZ", time.gmtime(self.at)),
             self.what,
             f"{self.caught} updates caught in it, {seconds}",
-            f"lost {self.lost} of {self.updates}, wrong {self.wrong}, set aside {self.parked}",
+            f"lost {self.lost} of {self.updates}, wrong {self.wrong},"
+            f" not kept {self.unkept}, set aside {self.parked}",
         ]
         parts += [self.note] if self.note else []
         parts += [self.running]
@@ -92,6 +94,8 @@ def _run(
             stage.wait(rng.uniform(2, 10))
         stage.wait(max(0.0, ends - clock.now()))
         stage.wait_until_done(LONGEST_WAIT)
+        if setup.bad == "hasty":
+            stage.wait(10)  # what a living one still has to write is late, and not missing
         verdict = judge(stage.services, stage.began)
         refused = sum(asked.status == 429 for asked in npm.asked)
 
@@ -121,6 +125,7 @@ def _run(
         updates=verdict.updates,
         lost=len(verdict.lost),
         wrong=len(verdict.wrong),
+        unkept=len(verdict.unkept),
         parked=verdict.parked,
         running=str(setup),
         speed=setup.speed,
