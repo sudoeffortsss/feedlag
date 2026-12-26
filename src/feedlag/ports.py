@@ -55,7 +55,7 @@ class State(StrEnum):
     PARKED = "parked"  # set aside, with the reason
 
 
-PUT_BACK = "put back by hand"
+SEEN, PUT_BACK = "seen in the feed", "put back by hand"
 
 
 @dataclass
@@ -82,6 +82,18 @@ class Entry:
                 break
             found += line.startswith(event)
         return found
+
+    def trying_since(self, now: float) -> float:
+        """When the first attempt failed, counting from the start or from when it was put back.
+
+        Not when the update was seen: after a day without workers, everything would look too old.
+        """
+        first = now
+        for t, event in reversed(self.log):
+            if event in (SEEN, PUT_BACK):
+                break
+            first = t
+        return first
 
     # What may happen to a line. The in-memory ledger and the one on disk both go through these. The
     # one on DynamoDB says the same in DynamoDB's own language, and runs the same tests.
@@ -206,6 +218,11 @@ class Ledger(Protocol):
         """False if someone else moved it since `previous` was read."""
         ...
 
+    def add_up(self, what: str, day: int, n: int) -> None:
+        """Add `n` to the day's total. `day` counts from 1970."""
+        ...
+
+    def added_up(self, what: str, since_day: int) -> dict[int, int]: ...
     def keep_report(self, kind: str, at: float, body: dict[str, Any]) -> None: ...
     def reports(self, kind: str, most: int) -> list[dict[str, Any]]:
         """Newest first."""
@@ -220,6 +237,8 @@ class Position:
     watching_since: float
     trail: tuple[tuple[float, int], ...] = ()  # (time, seq), oldest first
     began: int = 0  # where in the feed we started
+    seen: int = 0  # updates taken in since then
+    read_at: float = 0.0
 
 
 class Records(Protocol):

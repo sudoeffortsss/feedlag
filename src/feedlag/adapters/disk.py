@@ -20,7 +20,7 @@ from typing import Any
 import orjson
 
 from ..core.record import Record
-from ..ports import Counts, Entry, Job, Position, State, Update
+from ..ports import SEEN, Counts, Entry, Job, Position, State, Update
 
 
 class _File:
@@ -32,6 +32,7 @@ class _File:
         self._db = sqlite3.connect(path, timeout=60, isolation_level=None, check_same_thread=False)
         self._db.execute("PRAGMA journal_mode = WAL")
         self._db.execute("PRAGMA synchronous = FULL")
+        self._db.execute("PRAGMA fullfsync = ON")  # a Mac's disk keeps writes to itself otherwise
         self._db.executescript(tables)
 
     @contextmanager
@@ -131,6 +132,9 @@ class DiskLedger:
             CREATE TABLE IF NOT EXISTS reports (
                 kind TEXT, at REAL, body BLOB, PRIMARY KEY (kind, at)
             ) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS totals (
+                what TEXT, day INTEGER, n INTEGER, PRIMARY KEY (what, day)
+            ) WITHOUT ROWID;
             """,
         )
 
@@ -149,7 +153,7 @@ class DiskLedger:
         return {(package, rev): State(state) for package, rev, state in rows}
 
     def announce(self, update: Update, next_at: float) -> bool:
-        line = Entry(update, next_at=next_at, log=[(update.seen_at, "seen in the feed")])
+        line = Entry(update, next_at=next_at, log=[(update.seen_at, SEEN)])
         with self._file.change() as db:
             if _find(db, update) is not None:
                 return False
@@ -215,6 +219,17 @@ class DiskLedger:
                 return False
             db.execute("REPLACE INTO place VALUES (1, ?, ?)", (position.seq, body))
         return True
+
+    def add_up(self, what: str, day: int, n: int) -> None:
+        with self._file.change() as db:
+            db.execute(
+                "INSERT INTO totals VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET n = n + excluded.n",
+                (what, day, n),
+            )
+
+    def added_up(self, what: str, since_day: int) -> dict[int, int]:
+        asked = "SELECT day, n FROM totals WHERE what = ? AND day >= ?"
+        return dict(self._file.read(asked, what, since_day))
 
     def keep_report(self, kind: str, at: float, body: dict[str, Any]) -> None:
         with self._file.change() as db:

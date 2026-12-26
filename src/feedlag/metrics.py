@@ -10,6 +10,7 @@ from prometheus_client import Counter, Gauge, Histogram
 
 PAGES = Counter("feedlag_pages", "Feed pages read")
 FEED_ERRORS = Counter("feedlag_feed_errors", "Pages that could not be finished and are read again")
+UNREADABLE = Counter("feedlag_feed_lines_unreadable", "Feed lines that made no sense to us")
 LAST_PAGE = Gauge("feedlag_last_page_time_seconds", "When the last feed page was read")
 ANNOUNCED = Counter("feedlag_updates_announced", "Updates taken from the feed")
 LATE = Counter("feedlag_updates_late", "Updates that showed up behind our place in the feed")
@@ -31,4 +32,9 @@ CRASHES = Counter("feedlag_crashes", "Updates a worker could not finish")
 
 OPEN = Gauge("feedlag_updates_open", "Updates not brought to an end yet")
 OLDEST_OPEN = Gauge("feedlag_oldest_open_seconds", "Age of the oldest update still open")
+OVERDUE = Gauge("feedlag_overdue_seconds", "How long ago the most overdue update was due")
+PARKED = Gauge("feedlag_updates_parked", "Updates set aside, waiting for a person")
+LOST = Gauge("feedlag_lost", "Updates the last check could not account for")
+CHECKED_AT = Gauge("feedlag_last_check_time_seconds", "When the last check was made")
+READ_AT = Gauge("feedlag_feed_read_time_seconds", "When our place in the feed last moved")
 QUEUE = Gauge("feedlag_queue_messages", "Messages on the queue", ["where"])

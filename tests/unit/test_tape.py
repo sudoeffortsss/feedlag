@@ -2,6 +2,7 @@
 
 import gzip
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import orjson
@@ -18,8 +19,8 @@ START = 1_800_000_000.0
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> JumpClock:
     clock = JumpClock(START)
-    monkeypatch.setattr(tape.time, "time", clock.now)
-    monkeypatch.setattr(tape.time, "sleep", clock.sleep)
+    # Only the recorder's own clock. Other threads of the test run must not move it.
+    monkeypatch.setattr(tape, "time", SimpleNamespace(time=clock.now, sleep=clock.sleep))
     return clock
 
 

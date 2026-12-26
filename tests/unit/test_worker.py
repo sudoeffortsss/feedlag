@@ -370,3 +370,27 @@ def test_a_queue_that_hiccups_does_not_cost_a_thread(box: OneBox) -> None:
     worker.queue = Hiccup(box.clock)
     work(worker, stop, at_once=4)
     assert len(alive) == 4
+
+
+def test_after_a_day_without_workers_nothing_is_too_old(
+    box: OneBox, npm: FakeNpm, clock: JumpClock
+) -> None:
+    """The day counts from the first question, not from when the update was seen."""
+    npm.change(pad(5), START - DAY - 3_600)
+    npm.busy_until = START + 10
+    box.queue.put([Update("left-pad", 5, 1_006, False, START - DAY - 3_600)], 0)
+    box.run(0)
+    assert (line(box).state, line(box).times("busy")) == (State.RECORDED, 1)
+
+
+def test_put_back_after_a_day_it_gets_a_whole_new_day(
+    box: OneBox, npm: FakeNpm, clock: JumpClock
+) -> None:
+    npm.change(pad(5), START + 20, ready_after=3 * DAY)
+    box.run(START + 60)
+    assert line(box).state is State.PARKED
+    clock.time = START + 3 * DAY - 60
+    box.queue.put([line(box).update], 0)
+    box.ledger.reopen(line(box).update, clock.now())
+    box.run(0)
+    assert (line(box).state, line(box).tries) == (State.RECORDED, 2)

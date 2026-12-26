@@ -70,7 +70,7 @@ class Worker:
             # A database that is down, or a bug. Sign off, so this does not look like a death.
             now, event = self.clock.now(), f"{OUR_SIDE}: {type(error).__name__}"
             times = 1 + entry.times(OUR_SIDE)
-            if self._too_old(update, now):
+            if self._too_long(entry, now):
                 self._settle(job, State.PARKED, None, f"{event}, {times} times")
                 raise
             wait = self._shorten(waits.after_our_fault(times))
@@ -154,7 +154,7 @@ class Worker:
         kind, now = answer.kind.value, self.clock.now()
         times = 1 + entry.times(kind)
         wait = waits.before_next(answer, times)
-        if wait is None or self._too_old(job.update, now):
+        if wait is None or self._too_long(entry, now):
             reason = f"{kind} {times} times: {answer.detail}"
             return self._settle(job, State.PARKED, None, reason)
         wait = self._shorten(wait)
@@ -162,8 +162,8 @@ class Worker:
         self.queue.later(job, wait)
         return State.OPEN
 
-    def _too_old(self, update: Update, now: float) -> bool:
-        return now - update.seen_at >= self._shorten(waits.GIVE_UP_AFTER)
+    def _too_long(self, entry: Entry, now: float) -> bool:
+        return now - entry.trying_since(now) >= self._shorten(waits.GIVE_UP_AFTER)
 
 
 def work(worker: Worker, stop: Sequence[bool], *, at_once: int = 8, idle: float = 1.0) -> None:

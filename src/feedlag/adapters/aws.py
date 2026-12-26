@@ -19,6 +19,7 @@ from botocore.exceptions import ClientError
 from ..core.record import Record
 from ..ports import (
     PUT_BACK,
+    SEEN,
     Counts,
     Entry,
     Job,
@@ -159,7 +160,7 @@ class DynamoLedger:
                     **_key(update.package, update.rev),
                     **{k: _pack(v) for k, v in _facts(update).items()},
                     "next_at": _pack(_ms(next_at)),
-                    "log": _pack([[_ms(update.seen_at), "seen in the feed"]]),
+                    "log": _pack([[_ms(update.seen_at), SEEN]]),
                 },
                 ConditionExpression="attribute_not_exists(pk)",
             )
@@ -308,7 +309,8 @@ class DynamoLedger:
             return None
         x = {k: _unpack(v) for k, v in got.items()}
         trail = tuple((t / 1000, seq) for t, seq in x["trail"])
-        return Position(x["seq"], x["since"] / 1000, trail, x["began"])
+        since, read_at = x["since"] / 1000, x["read_at"] / 1000
+        return Position(x["seq"], since, trail, x["began"], x["seen"], read_at)
 
     def save_position(self, position: Position, previous: Position | None) -> bool:
         check: dict[str, Any] = {"ConditionExpression": "attribute_not_exists(pk)"}
@@ -326,6 +328,8 @@ class DynamoLedger:
                     "since": _pack(_ms(position.watching_since)),
                     "trail": _pack([[_ms(t), seq] for t, seq in position.trail]),
                     "began": _pack(position.began),
+                    "seen": _pack(position.seen),
+                    "read_at": _pack(_ms(position.read_at)),
                     "by": _pack(self.me),
                 },
                 **check,
@@ -340,12 +344,35 @@ class DynamoLedger:
             return all(there.get(k) == v for k, v in ours.items())
         return True
 
-    # What drills and checks found
+    # Totals per day, and what drills and checks found
+
+    def add_up(self, what: str, day: int, n: int) -> None:
+        self.client.update_item(
+            TableName=self.table,
+            Key=_key(f"#total-{what}", day),
+            UpdateExpression="ADD n :n SET forget_at = :forget",
+            ExpressionAttributeValues={":n": _pack(n), ":forget": _pack(day * 86_400 + self.keep)},
+        )
+
+    def added_up(self, what: str, since_day: int) -> dict[int, int]:
+        got = self.client.query(
+            TableName=self.table,
+            KeyConditionExpression="pk = :what AND sk >= :since",
+            ExpressionAttributeValues={
+                ":what": {"S": f"#total-{what}"},
+                ":since": {"N": str(since_day)},
+            },
+        )
+        return {int(i["sk"]["N"]): int(i["n"]["N"]) for i in got["Items"]}
 
     def keep_report(self, kind: str, at: float, body: dict[str, Any]) -> None:
         self.client.put_item(
             TableName=self.table,
-            Item={**_key(f"#report-{kind}", _ms(at)), "body": {"S": orjson.dumps(body).decode()}},
+            Item={
+                **_key(f"#report-{kind}", _ms(at)),
+                "body": {"S": orjson.dumps(body).decode()},
+                "forget_at": _pack(int(at) + self.keep),
+            },
         )
 
     def reports(self, kind: str, most: int) -> list[dict[str, Any]]:

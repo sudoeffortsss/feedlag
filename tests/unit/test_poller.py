@@ -266,3 +266,15 @@ def test_a_full_page_with_a_known_line_on_it_still_means_read_on(
     world.ledger.announce(known, START)
     world.clock.time = START + 15
     assert poller.run_once()
+
+
+def test_a_quiet_feed_still_leaves_a_trail(world: World) -> None:
+    """A check only looks at what is older than the trail, so the trail must not stand still."""
+    world.poller().run_once()
+    world.publish("a", START + 5)
+    poller = world.poller()
+    turns(world, poller, 100, lambda _: None)
+    position = world.ledger.position
+    assert position is not None
+    assert position.trail[0][0] > START + 700
+    assert (position.seen, position.read_at) == (1, position.trail[-1][0])

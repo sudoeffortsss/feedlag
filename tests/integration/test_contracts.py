@@ -180,6 +180,14 @@ def test_reports_come_back_newest_first(ledger: Ledger) -> None:
     assert ledger.reports("nothing", 2) == []
 
 
+def test_totals_per_day(ledger: Ledger) -> None:
+    for day, n in ((100, 5), (101, 7), (101, 1), (99, 4)):
+        ledger.add_up("npm", day, n)
+    ledger.add_up("other", 101, 1_000)
+    assert ledger.added_up("npm", 100) == {100: 5, 101: 8}
+    assert ledger.added_up("nothing", 0) == {}
+
+
 def test_the_history_of_one_package(ledger: Ledger) -> None:
     for u in (up("a", 7), up("a", 5), up("b", 6), up("a", 12)):
         ledger.announce(u, NOW)
@@ -199,7 +207,7 @@ def test_our_place_moves_only_if_nobody_else_moved_it(ledger: Ledger) -> None:
     assert ledger.load_position() is None
     assert ledger.save_position(first, None)
     assert not ledger.save_position(Position(11, NOW), None)
-    second = Position(20, NOW, ((NOW, 10), (NOW + 60, 20)), began=10)
+    second = Position(20, NOW, ((NOW, 10), (NOW + 60, 20)), 10, seen=7, read_at=NOW + 61)
     assert ledger.save_position(second, first)
     assert not ledger.save_position(Position(30, NOW), first)
     assert ledger.load_position() == second

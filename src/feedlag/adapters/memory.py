@@ -9,12 +9,13 @@ from __future__ import annotations
 import copy
 import heapq
 import itertools
+from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import replace
 from typing import Any
 
 from ..core.record import Record
-from ..ports import Counts, Entry, Job, Position, State, Update
+from ..ports import SEEN, Counts, Entry, Job, Position, State, Update
 
 
 class JumpClock:
@@ -81,6 +82,7 @@ class MemoryLedger:
         self.lines: dict[tuple[str, int], Entry] = {}
         self.position: Position | None = None
         self.kept: dict[str, list[dict[str, Any]]] = {}
+        self.totals: Counter[tuple[str, int]] = Counter()
 
     def known(self, updates: Sequence[Update]) -> set[tuple[str, int]]:
         return {(u.package, u.rev) for u in updates} & self.lines.keys()
@@ -92,7 +94,7 @@ class MemoryLedger:
         if (update.package, update.rev) in self.lines:
             return False
         self.lines[update.package, update.rev] = Entry(
-            update, next_at=next_at, log=[(update.seen_at, "seen in the feed")]
+            update, next_at=next_at, log=[(update.seen_at, SEEN)]
         )
         return True
 
@@ -139,6 +141,12 @@ class MemoryLedger:
             return False
         self.position = replace(position)
         return True
+
+    def add_up(self, what: str, day: int, n: int) -> None:
+        self.totals[what, day] += n
+
+    def added_up(self, what: str, since_day: int) -> dict[int, int]:
+        return {day: n for (w, day), n in self.totals.items() if w == what and day >= since_day}
 
     def keep_report(self, kind: str, at: float, body: dict[str, Any]) -> None:
         self.kept.setdefault(kind, []).insert(0, {"at": at, **body})
