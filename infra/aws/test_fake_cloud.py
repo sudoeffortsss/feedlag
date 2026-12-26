@@ -265,6 +265,7 @@ def test_the_look_from_outside(cloud: Cloud, role: Any, monkeypatch: Any, capsys
     assert 0 <= said["_aws"]["Timestamp"] - int(now * 1000) < 60_000
     [group] = said["_aws"]["CloudWatchMetrics"]
     assert all(a["AlarmActions"] and a["EvaluationPeriods"] > 1 for a in alarms)
+    assert "breaching" in {a["TreatMissingData"] for a in alarms}  # or silence would be fine
     told = {(group["Namespace"], m["Name"], str(group["Dimensions"])) for m in group["Metrics"]}
     assert told == {(a["Namespace"], a["MetricName"], str([a["Dimensions"]])) for a in alarms}
 

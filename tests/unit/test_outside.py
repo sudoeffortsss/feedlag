@@ -54,7 +54,7 @@ def test_an_update_is_due_and_nobody_takes_it(box: OneBox) -> None:
 
 
 def test_the_workers_try_and_never_finish(box: OneBox) -> None:
-    for n in range(1_100):  # a wrong password for the database: each time they put it off again
+    for n in range(1_950):  # the database refuses them at once, and they put it off each time
         box.ledger.announce(Update(f"q{n}", 5, n, False, START + 3_500), START + 4_500)
     assert ringing(box) == {"UpdatesOpen"}
 

@@ -1,14 +1,14 @@
 # Somebody outside: a function that is on none of our machines. AWS wakes it, it looks at the table and
-# the bucket (src/feedlag/outside.py), and CloudWatch compares its numbers with the limits here. An
-# alarm mails when it starts to ring and not again before it has stopped, so a bad night is one mail.
+# the bucket (src/feedlag/outside.py), and CloudWatch compares its numbers with the limits here. Each
+# alarm mails when it starts to ring and not again before it has stopped, however long the night is.
 
 locals {
   outside = "${var.name}-outside"
   every   = 10 # minutes
   alarms = {
     MinutesFeedNotRead = { above = 10, mail = "Nobody has read npm's feed for this many minutes. Look first whether the main machine answers. If it does, the log of the poller says whether npm is down or the poller stopped on purpose." }
-    MinutesOverdue     = { above = 10, mail = "An update was due this many minutes ago and no worker took it. Look first whether the workers are alive. If they are, there may be more to do than we may ask npm for." }
-    UpdatesOpen        = { above = 1000, mail = "This many updates are unfinished, and 2000 means 2000 or more. Look first at the log of a worker: does the database take what it writes? If it does, the workers are catching up after a break." }
+    MinutesOverdue     = { above = 10, mail = "An update was due this many minutes ago and no worker took it. Look first whether the workers are alive. If they are, there may be more to do than we may ask npm for, or the queue lost a message: feedlag parked lists it." }
+    UpdatesOpen        = { above = 1900, mail = "This many updates are unfinished, and 2000 means 2000 or more. Look first at the log of a worker: does the database take what it writes? If it does, the status page says what they wait for. npm may have asked for a break." }
     LinesWithoutEntry  = { above = 0, mail = "This many lines from npm's feed were kept, and the ledger does not know them. Look first whether the poller is down: it puts them in when it is back. If it is not, feedlag check prints which ones." }
   }
 }

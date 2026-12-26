@@ -121,18 +121,21 @@ our machines (`src/feedlag/outside.py`) looks at the table and the bucket. It as
 
 - How long ago did anybody read npm's feed?
 - How long has an update been due without a worker taking it?
-- How many updates are unfinished? With a wrong password for the database the workers try each one,
-  fail, and put it off again. So nothing is ever overdue, and only this number grows. In a hundred
-  minutes on the real feed at night it was never above 162, and 414 right after a break.
+- How many updates are unfinished? If the database refuses everything at once, for example because the
+  login has no rights there, the workers try each update, fail, and put it off again. So nothing is
+  ever overdue, and only this number grows. In a hundred minutes on the real feed at night it was
+  never above 162, and 414 right after a break.
 - Of the lines that were kept 10 to 40 minutes ago, how many does the ledger not know?
 
 The limits are in `outside.tf`. This is how it behaves:
 
 - One bad look says nothing yet, two make an alarm. An alarm makes one mail. There is no second one
-  about the same thing until it was fine in between.
+  about the same thing until it was fine in between. One accident can touch two or three of them.
 - The poller runs on the main machine, so when that dies nobody reads the feed. The mail leaves 30 to
   42 minutes later, if CloudWatch does what its manual says. Nobody has measured it.
 - When the function itself is silent, there is an alarm for that too, within the hour.
+- An update whose message the queue has lost stays overdue until somebody puts it back: `feedlag
+  parked` lists it, `feedlag retry` puts it back. Until then that alarm says nothing about others.
 - It cannot write to the table, and it cannot read the secrets or the records.
 - A release does not touch it. After a change in `src/feedlag`, pack and apply again, or it goes on
   with the old code.
