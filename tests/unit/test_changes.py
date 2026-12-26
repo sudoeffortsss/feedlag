@@ -132,6 +132,15 @@ def test_owners_change() -> None:
     assert only["detail"] == {"added": [PEOPLE.mark("cat")], "removed": [PEOPLE.mark("bob")]}
 
 
+def test_owners_are_not_new_if_we_never_knew_them() -> None:
+    """The package was gone when we first saw it, and then it came back. The real feed did that."""
+    never_seen = taken_down("p", 3, T0)
+    assert kinds(never_seen, rec(4, BASE, ("ann",))) == ["package_returned"]
+    held = changes.merge(rec(2, BASE, ("ann",)), never_seen, [])
+    assert kinds(held, rec(4, BASE, ("bob",))) == ["package_returned", "owners_changed"]
+    assert kinds(rec(3, BASE, ()), rec(4, BASE, ("ann",))) == []
+
+
 def test_a_version_disappears_and_its_details_are_kept() -> None:
     bad = BASE | {"1.1.1": (T0 + 1, manifest("bob", script=True))}
     [only] = found(rec(4, bad), rec(6, BASE))

@@ -70,7 +70,9 @@ def compare(old: Record | None, new: Record, *, watching_since: int, now: int) -
     if old:
         added = sorted(set(new["owners"]) - set(old["owners"]))
         removed = sorted(set(old["owners"]) - set(new["owners"]))
-        if (added or removed) and new["gone_at"] is None:
+        # An empty list from before is no "before": npm did not say, or the package was already
+        # gone when we first saw it. When that one came back, its owners were not new.
+        if old["owners"] and (added or removed) and new["gone_at"] is None:
             add("owners_changed", added=added, removed=removed)
         if new["gone_at"] is None:
             for x in _missing(before, new["versions"]):

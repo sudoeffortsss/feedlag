@@ -302,7 +302,7 @@ class RacingRecords(MemoryRecords):
     def save(self, record: Record, expected_rev: int | None) -> bool:
         if not self.raced:
             self.raced = True
-            other = {**record, "rev": record["rev"] - 1, "owners": [], "changes": []}
+            other = {**record, "rev": record["rev"] - 1, "owners": ["cat"], "changes": []}
             assert super().save(other, expected_rev)  # type: ignore[arg-type]
         return super().save(record, expected_rev)
 
@@ -313,7 +313,7 @@ def test_losing_a_race_means_comparing_again(npm: FakeNpm, clock: JumpClock) -> 
     box.run(START + 60)
     record = held(box)
     assert record["rev"] == 5
-    # The other write had no owners, so compared with that one the owner list changed, exactly once.
+    # The other write had another owner, so compared with that one the owners changed, exactly once.
     assert [(c["kind"], c["from_rev"]) for c in record["changes"]] == [("owners_changed", 4)]
 
 
