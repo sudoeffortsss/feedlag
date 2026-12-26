@@ -1,6 +1,6 @@
 # How a new version gets here from GitHub without a stored key, and without the right to do more than
-# that. GitHub proves which workflow is asking, and AWS lends it a role for an hour. The role can do
-# one thing: ask the main machine to move to one version. It cannot send any other command.
+# that. GitHub proves that `main` of our repository is asking, and AWS lends it a role for an hour. The
+# role can do one thing: ask the main machine to move to one version. It cannot send another command.
 
 resource "aws_ssm_document" "roll" {
   name            = "${var.name}-roll"
