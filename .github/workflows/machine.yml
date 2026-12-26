@@ -52,6 +52,7 @@ jobs:
           sudo chmod a+r "$KUBECONFIG"
           kubectl wait --for condition=Available deployment --all --timeout 300s
           kubectl get nodes,pods --output wide
+          free -m; ps -eo rss,args --sort=-rss | head -11 | cut -c1-120 # on AWS it all has to fit into 2 GB
       - name: Updates come in, and none is lost
         run: |
           pkill -USR1 -f stand_ins.py # about 300 updates in 20 seconds
@@ -66,6 +67,7 @@ jobs:
         run: |
           there=$(kubectl get service prometheus --output jsonpath='{.spec.clusterIP}')
           python3 /opt/feedlag/release/roll.py --prometheus "http://$there:9090" busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5 | tee /dev/stderr | grep 'went back: '
+          free -m; ps -eo rss,args --sort=-rss | head -11 | cut -c1-120
       - if: failure()
         run: |
           tail -5 log.txt; sudo journalctl --unit k3s --no-pager --lines 60
