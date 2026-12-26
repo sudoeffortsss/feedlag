@@ -74,8 +74,9 @@ To watch a worker die and its job move on: `PYTHONPATH=src:. python -m scheduler
   file has to be read first.
 - **An answer goes out only when the disk has the change.** So an answer is a promise. On Linux that
   means `fsync`. On a Mac it means `fcntl(F_FULLFSYNC)`, because plain `fsync` stops at the drive's
-  own memory there. The price is one trip to the disk, shared by all requests that came in during
-  the last one.
+  own memory there; only a disk that does not know that command gets the plain one. If a flush fails,
+  the program stops. Trying again could report a success that is not one. The price is one trip to
+  the disk, shared by all requests that came in during the last one.
 - **Jobs are pushed over an open connection.** A job arrives when it is due and not at the next time
   of asking. The price is a connection to look after on both sides.
 - **A new number for every hand-out.** That is what makes a late answer harmless here. It does not
@@ -137,7 +138,7 @@ holes of zeros, flipped bits and a full disk. The server is tested with workers 
 outside, real processes are killed and frozen, and the pipeline's own poller and workers run on it
 while it dies again and again.
 
-That makes 54 tests in C++ and 16 with real processes. All of them pass in all four builds: the plain
+That makes 57 tests in C++ and 16 with real processes. All of them pass in all four builds: the plain
 one, and those that look for memory mistakes, undefined behaviour and unsafe use of threads. In the
 last one, four of the sixteen failed at first. The checker asked another program for the name of every
 function it had a question about, and the scheduler stood still meanwhile, for up to six seconds.
@@ -145,9 +146,9 @@ function it had a question about, and the scheduler stood still meanwhile, for u
 
 So far all of this has only been run on a Mac.
 
-**The power cuts are simulated. Nothing was unplugged.** Killing a process does not lose what the
-system has already been given, so if somebody took the flush to the disk out of the code, no test here
-would notice.
+**The power cuts are simulated. Nothing was unplugged.** The tests check that the disk is asked to save
+after every write, and that the program stops when that fails. Whether the disk then really has
+everything, only a real power cut could show.
 
 ## What it does not do
 
