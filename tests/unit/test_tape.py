@@ -8,12 +8,14 @@ from typing import Any
 import orjson
 import pytest
 
+from feedlag.adapters.disk import DiskLedger, DiskRaw
 from feedlag.adapters.memory import JumpClock
+from feedlag.onebox import OneBox
 from feedlag.ports import Page, Reply, Update
 from tests.fakes.npm import DAY, FakeNpm, document, manifest
 from tools import right_away, tape
 
-START = 1_800_000_000.0
+from .test_whole_run import PEOPLE, START, busy_afternoon
 
 
 @pytest.fixture
@@ -107,3 +109,41 @@ def test_what_handling_it_right_away_would_get_wrong(
         "     1 npm said 404, so nothing was stored",
         "through the pipeline: 0 of 3 wrong, 4 questions to npm",
     ]
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_an_hour_cut_out_of_a_run_ends_in_the_same_records(tmp_path: Path, seed: int) -> None:
+    """Run some traffic, make a tape of what that run saw, and run the tape."""
+    clock = JumpClock(START)
+    npm = busy_afternoon(clock, seed)
+    ledger, raw = DiskLedger(tmp_path), DiskRaw(tmp_path)
+    first = OneBox(npm, clock, PEOPLE, ledger=ledger, raw=raw)  # type: ignore[arg-type]
+    first.run(START + 3_600)
+
+    path = tmp_path / "hour.jsonl.gz"
+    tape.cut(tmp_path, path, START, 60)
+    marks = [PEOPLE.mark(name).encode() for name in ("ann", "bob", "cat", "dan")]
+    assert not [m for m in marks if m in gzip.decompress(path.read_bytes())]
+
+    clock = JumpClock(START)
+    again = OneBox(tape.TapeNpm(path, clock, START), clock, PEOPLE)
+    again.run(START + 3_600)
+
+    def seen(box: OneBox) -> dict[str, Any]:
+        """Everything but who it was: the tape has other names for them."""
+        return {
+            name: (
+                r["rev"],
+                r["gone_at"] is None,
+                r["latest"],
+                len(r["owners"]),
+                [(v["v"], v["at"], v["script"], v["proof"]) for v in r["versions"]],
+                [(c["kind"], c.get("version"), c["from_rev"], c["to_rev"]) for c in r["changes"]],
+            )
+            for name, r in box.records.packages.items()
+        }
+
+    assert len(seen(first)) > 30
+    assert seen(again) == seen(first)
+    ended = {(e.update.package, e.update.rev): e.state for e in ledger.everything()}
+    assert {(e.update.package, e.update.rev): e.state for e in again.ledger.everything()} == ended
