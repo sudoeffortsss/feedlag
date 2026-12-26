@@ -207,7 +207,7 @@ journal.cc: a damaged disk is taken for a crash [JournalDeathTest.DamageInTheMid
 journal.cc: two schedulers on one journal [JournalDeathTest.OnlyOneSchedulerPerJournal]
 -  if (flock(lock_, LOCK_EX | LOCK_NB) != 0) give_up("another scheduler is using " + path_);
 
-journal.cc: it does not wait for the disk [no test can: it would take a real power cut]
+journal.cc: it does not wait for the disk [Journal.EveryWriteIsFollowedByAFlush]
 -  to_disk(file_);
 -}
 -
