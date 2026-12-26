@@ -1,13 +1,35 @@
 # feedlag
 
 Writes down every update to the public npm registry, and checks against npm that none is missing.
-When a version is removed, npm deletes its details. Here they stay.
+When a version is removed, npm deletes its details. What was recorded here before that stays.
 
 npm says that a package has changed before the details can be fetched. Ask right away and you get
-the copy from before the update, with a friendly 200, or a 404 for a package that was just born. We
-asked about 400 updates within seconds of their announcement: 38 times it was the older copy, 31
-times a 404. feedlag knows which revision it is waiting for, asks again until it has that one, and
-never writes down an older copy.
+the copy from before the update, with a friendly 200, or a 404 for a package that was just born. One
+night we asked about 643 updates the moment we heard of them: 240 times it was the older copy,
+34 times a 404. feedlag knows which revision it is waiting for, asks again until it has that one,
+and never writes down an older copy.
+
+![The status page: none lost, how many are not finished yet, and two graphs](docs/status-page.png)
+
+The status page at 03:30 that night. The night was two runs, and this is the second one.
+
+## One night on the real feed
+
+December 26, 2026, on a laptop, with at most two requests to npm a second.
+
+| | From 00:19 to 03:16, New York time |
+|---|---|
+| Updates heard | 10,048, of 7,314 packages |
+| Lost, compared with npm afterwards | **0** |
+| Recorded | 9,989 |
+| Taken down | 48 |
+| Replaced by a newer update before we had asked | 11 |
+| From hearing of an update to having it | half of them in 24 s, 99% in 55 s, the slowest 91 s |
+| The same for a new package, which we leave alone for 400 s | half of them in 401 s, the slowest 444 s |
+
+At two we stopped it and went on with a newer version. For 2 min 51 s nobody listened. The new one
+began at the old place, so what happened in between is here too. The 871 updates heard around that
+time had to wait longer than the table says, one of them for 16 minutes.
 
 ## Run it
 
