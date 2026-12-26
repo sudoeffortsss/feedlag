@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from pymongo import MongoClient
-from pymongo.errors import AutoReconnect, OperationFailure, ServerSelectionTimeoutError
+from pymongo.errors import AutoReconnect, OperationFailure
 
 from .config import DISK
 
@@ -32,6 +32,7 @@ RESTART_AFTER, AT_MOST, SHORT_LIFE = 1.0, 60.0, 10.0
 FIRST_CHECK, CHECK_EVERY = 900.0, 3_600.0
 STARTER = "FEEDLAG_STARTER"  # the process that keeps this one running
 FEED_REQUESTS = 0.25  # of the requests to npm, this many a second are kept for the feed
+PORT_PATIENCE = 10.0  # seconds
 
 
 class Program:
@@ -96,12 +97,7 @@ def run(home: Path, stop: Sequence[bool], *, workers: int, per_second: float, po
         fcntl.flock(in_use, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         raise SystemExit(f"{home} is in use by another feedlag local") from None
-    with socket.socket() as s:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            s.bind(("127.0.0.1", port))
-        except OSError:
-            raise SystemExit(f"port {port} is taken, choose another one with --port") from None
+    _wait_for(port)
     print(f"everything is in {home}, Ctrl-C stops it", flush=True)
     programs: list[Program] = []
     check: Program | None = None
@@ -173,6 +169,22 @@ def _write_private(path: Path, text: str) -> None:
     path.write_text(text)
 
 
+def _wait_for(port: int) -> None:
+    """If the last starter was killed, its page has the port until it notices, a second or two."""
+    give_up = time.monotonic() + PORT_PATIENCE
+    while True:
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                s.bind(("127.0.0.1", port))
+                return
+            except OSError:
+                if time.monotonic() > give_up:
+                    said = f"port {port} is taken, choose another one with --port"
+                    raise SystemExit(said) from None
+        time.sleep(0.2)
+
+
 def start_database(home: Path, programs: list[Program]) -> str:
     mongod = os.environ.get("MONGOD") or shutil.which("mongod")
     if mongod is None:
@@ -186,18 +198,20 @@ def start_database(home: Path, programs: list[Program]) -> str:
     database = Program("database", command, home, {})
     programs.append(database)
     uri = f"mongodb://127.0.0.1:{port}/?directConnection=true"
-    client: MongoClient[dict[str, Any]] = MongoClient(uri, serverSelectionTimeoutMS=30_000)
+    client: MongoClient[dict[str, Any]] = MongoClient(uri, serverSelectionTimeoutMS=1_000)
     ready, give_up = False, time.monotonic() + 60
     while not ready:
+        if not database.alive and database.lives < 3:
+            # One from before had only just begun when we looked for it. By now it has said so.
+            _stop_leftover(data)
+            database.start()
         try:
             ready = _takes_writes(client, f"127.0.0.1:{port}")
-        except ServerSelectionTimeoutError:
-            raise SystemExit(f"the database did not start, {database.log} says why") from None
         except (AutoReconnect, OperationFailure):
-            # One that wakes up on another port than last time hangs up on everybody once, a moment
-            # after it has begun to listen.
-            if time.monotonic() > give_up:
-                raise
+            # Not there yet. Or it woke up on another port than last time: then it hangs up on
+            # everybody once, a moment after it has begun to listen.
+            if (database.lives == 3 and not database.alive) or time.monotonic() > give_up:
+                raise SystemExit(f"the database did not start, {database.log} says why") from None
         time.sleep(0.05)
     client.close()
     return uri

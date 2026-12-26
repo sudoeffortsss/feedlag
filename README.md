@@ -5,9 +5,9 @@ When a version is removed, npm deletes its details. What was recorded here befor
 
 npm says that a package has changed before the details can be fetched. Ask right away and you get
 the copy from before the update, with a friendly 200, or a 404 for a package that was just born. One
-night we asked about 685 updates the moment we heard of them: 253 times it was the older copy,
-34 times a 404. feedlag knows which revision it is waiting for, asks again until it has that one,
-and never writes down an older copy.
+night we asked about 719 updates the moment we heard of them: 269 times it was the older copy, 34
+times a 404. feedlag knows which revision it is waiting for, asks again until it has that one, and
+never writes down an older copy.
 
 ![The status page: none lost, how many are not finished yet, and two graphs](docs/status-page.png)
 
@@ -106,17 +106,18 @@ had named, and two kinds were wrong every time:
 
 The made-up packages in the tests had neither, because whoever made them up did not know. With the
 rules corrected, the 4,397 versions of the first run give 1 new publisher where there were 143, and
-1 added script where there were 6. Of the 8,990 versions that came out in the whole night, it named 9 for a new
-publisher, a new script or a missing proof of origin. We looked up every one of them in npm's own
-documents, and all 9 are as it says. That is a fact and not a verdict: people do hand packages over.
+1 added script where there were 6. Of the 8,990 versions that came out in the whole night, it named
+9 for a new publisher, a new script or a missing proof of origin. We looked up every one of them in
+npm's own documents, and all 9 are as it says. That is a fact and not a verdict: people do hand
+packages over.
 
 ## What it does not do
 
 - npm's feed shows only the last change of each package. If one changes twice before we have looked,
   nobody sees the revision in between. We look every 15 seconds, and still 107 revisions went by
   that way that night, next to 10,048 that we heard. What they changed is in the next one, unless
-  that took it back. A line that npm writes down late is seen when we look back, within five minutes.
-  "None is missing" means every update the feed has shown us.
+  that took it back. A line that npm writes down late is seen when we look back, within five
+  minutes. "None is missing" means every update the feed has shown us.
 - Who published a version, and who owns a package, is stored as a mark made with a secret key and not
   as a name. The name of a package is kept as it is, and in `@ann/tool` the first half can be a
   person's account.
@@ -131,6 +132,20 @@ documents, and all 9 are as it says. That is a fact and not a verdict: people do
 - It has run on a laptop, not on AWS yet. The files for it are here and have been tried against a
   stand-in.
 
+## Who else does this
+
+- [npm-follower](https://arxiv.org/abs/2308.12545) from Northeastern University kept the metadata and
+  the code of every version, and counted 335,325 versions that were deleted between July 2022 and
+  May 2023. npm's feed carried the whole document then. That
+  [ended in May 2025](https://github.blog/changelog/2025-02-27-changes-and-deprecation-notice-for-npm-replication-apis/).
+  Since then the details have to be fetched from another place, and that place runs behind.
+- [package-feeds](https://github.com/ossf/package-feeds) of the OpenSSF reads npm's list of the 200
+  newest updates, by default every five minutes. When two of those lists do not overlap, it says that
+  something may have been missed.
+
+feedlag keeps no code, only small records. What it adds is the count at the end: every update the
+feed has shown it is accounted for.
+
 ## What is where
 
 | | |
@@ -144,7 +159,7 @@ documents, and all 9 are as it says. That is a fact and not a verdict: people do
 | [`release`](release/) | How a new version goes out, and comes back by itself |
 | [`k8s`](k8s/), [`infra`](infra/) | Where it runs |
 
-On December 26, 2026 that was 6,934 lines of programs, 10,492 of tests and drills, and 2,014 of
+On December 26, 2026 that was 6,941 lines of programs, 10,570 of tests and drills, and 2,014 of
 configuration. Generated files and recordings are not counted.
 
 `make env` and `make ci` run every check there is.

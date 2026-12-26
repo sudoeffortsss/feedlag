@@ -3,6 +3,7 @@
 import signal
 import socket
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from itertools import pairwise
@@ -127,8 +128,16 @@ def test_a_database_that_does_not_start(tmp_path: Path, monkeypatch: pytest.Monk
 
 
 def test_a_database_that_hangs_up_on_us(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """It does that once when it wakes up on another port, whatever we are asking at that moment."""
-    monkeypatch.setenv("MONGOD", "/usr/bin/false")
+    """It does that once when it wakes up on another port, whatever we are asking at that moment.
+
+    Before that, the first one ends at once: a database from before still has the folder.
+    """
+    mongod = tmp_path / "mongod"
+    mongod.write_text(
+        f"#!/bin/sh\ncd {tmp_path}; mkdir once 2>/dev/null && exit 1; exec sleep 60\n"
+    )
+    mongod.chmod(0o700)
+    monkeypatch.setenv("MONGOD", str(mongod))
     asked: list[str] = []
 
     class Restless:
@@ -136,6 +145,8 @@ def test_a_database_that_hangs_up_on_us(tmp_path: Path, monkeypatch: pytest.Monk
             self.admin, self.host = self, "127.0.0.1:1"
 
         def command(self, name: str, config: Any = None, **_: object) -> Any:
+            if not (tmp_path / "once").exists() or programs[0].lives == 1:
+                raise ServerSelectionTimeoutError
             asked.append(name)
             if asked.count(name) == 1:
                 raise AutoReconnect("connection closed")
@@ -153,11 +164,25 @@ def test_a_database_that_hangs_up_on_us(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(local, "MongoClient", Restless)
     programs: list[local.Program] = []
     port = local.start_database(tmp_path, programs).split(":")[2].split("/")[0]
+    programs[0].stop()
     assert port in programs[0].command
+    assert programs[0].lives == 2
     assert asked.count("replSetReconfig") == 2
 
 
-def test_a_taken_port_is_said_before_anything_starts(tmp_path: Path) -> None:
+def test_a_port_that_is_free_in_a_moment() -> None:
+    """After a kill -9 the old page is still there for a second or two."""
+    other = socket.socket()
+    other.bind(("127.0.0.1", 0))
+    other.listen()
+    threading.Timer(0.5, other.close).start()
+    local._wait_for(other.getsockname()[1])
+
+
+def test_a_taken_port_is_said_before_anything_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(local, "PORT_PATIENCE", 0.3)
     with socket.socket() as other:
         other.bind(("127.0.0.1", 0))
         other.listen()
