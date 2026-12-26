@@ -1,6 +1,7 @@
 # feedlag
 
 Writes down every update to the public npm registry, and checks against npm that none is missing.
+When a version is removed, npm deletes its details. Here they stay.
 
 npm says that a package has changed before the details can be fetched. Ask right away and you get
 the copy from before the update, with a friendly 200, or a 404 for a package that was just born. We
@@ -56,8 +57,7 @@ flowchart LR
 
 What gets recorded: a package that was quiet for a year and publishes again, a new version that runs
 a script on install, somebody who never published there before, a version without the proof of origin
-that the one before had, changed owners, and versions that disappear. npm deletes the details of a
-removed version. Here they stay.
+that the one before had, changed owners, and versions that disappear.
 
 ## How do you know nothing is lost?
 
@@ -68,7 +68,8 @@ The commands need the development tools: `make env && . .venv/bin/activate`.
 | Half a minute of real traffic, in which many packages that belong together came out at once: each update handled the moment it is heard | 29 of 74 wrong | `python -m tools.right_away release/tapes/2026-12-25-74-updates.jsonl.gz` |
 | The same traffic through the pipeline | 0 of 74 wrong | the same command |
 | Each message three times, in any order | the records are the same, byte for byte | `pytest tests/unit/test_whole_run.py` |
-| Killed, frozen and cut off while it works | see [drills](drills/) | `python -m drills kill-worker --times 20` |
+| `kill -9` on a worker with an update in its hands, 20 times | 0 of 759 updates lost | `python -m drills kill-worker --times 20` |
+| The same with a worker that takes each message off the queue before the work is done | 28 of 759 lost, so the count does notice | add `--careless` |
 
 ## What it does not do
 
