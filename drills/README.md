@@ -96,6 +96,11 @@ Three ways of looking, and none of them trusts the others:
 2. For every package npm lists, we hold that revision or a newer one.
 3. Ask npm for every document again, build its record from nothing, and compare it with ours.
 
+And one more question: for each update that is called done, was a copy of its record kept? Nothing in
+the pipeline needs those copies, so nothing in it would miss them. The runs in the table are older
+than this question. In the night on the real npm it was asked afterwards: 20,407 updates were done,
+and every copy was there.
+
 A check that cannot fail proves nothing. So there is a control group: `--careless` uses a worker that
 takes each message off the queue before the work is done, which is the usual mistake. The same 20
 kills, the same 759 updates: it lost 28, the real worker none.
@@ -104,6 +109,9 @@ Of those 28, a drill sees only 27 in somebody's hands. The last one was taken of
 worker died before it had written its name next to it in the ledger. So "caught in it" can be one or
 two short. "Lost" never is, because it does not use what the drill saw. It goes through every update at
 the end.
+
+`--hasty` is the control group for the kept copies. That worker calls an update done and keeps the copy
+five seconds later. It loses no update, but whoever kills it finds copies missing.
 
 The tests also take one line out of the ledger, take one record out of the database, and change one
 word in another, and expect to hear about it each time.
