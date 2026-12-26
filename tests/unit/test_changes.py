@@ -52,6 +52,19 @@ def test_a_version_from_the_second_we_started_is_not_news() -> None:
     assert kinds(None, rec(4, BASE | {"1.2.0": (T0 + 1, manifest("bob"))})) == ["new_publisher"]
 
 
+def test_npms_own_placeholder_is_not_a_version() -> None:
+    """A new package waits for approval, and then its first version comes out, with a script."""
+    waiting: Versions = {"0.0.0-stage": (T0 + 1, manifest("ann"))}
+    first = waiting | {"1.0.0": (T0 + 60, manifest("bob", script=True))}
+    assert (rec(1, waiting)["versions"], rec(1, waiting)["latest"]) == ([], "")
+    assert kinds(None, rec(2, first)) == []
+    assert kinds(rec(1, waiting), rec(2, first)) == []
+    later = first | {"1.0.1": (T0 + 90, manifest("cat", script=True))}
+    assert kinds(rec(2, first), rec(3, later)) == ["new_publisher"]
+    without = {v: made for v, made in later.items() if v != "0.0.0-stage"}
+    assert kinds(rec(3, later), rec(4, without)) == []  # and nothing has disappeared
+
+
 def test_quiet_for_a_year_and_then_a_release() -> None:
     late = (T0 - 5 * DAY) + 365 * DAY
     assert kinds(rec(3, BASE), rec(4, BASE | {"1.1.1": (late, manifest())})) == ["woke_up"]

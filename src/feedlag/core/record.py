@@ -17,6 +17,12 @@ from .revision import number
 
 RUNS_ON_INSTALL = ("preinstall", "install", "postinstall")
 
+# npm puts this version there itself while the first one of a new package waits for somebody to
+# approve it (https://docs.npmjs.com/staged-publishing). Nobody wrote it, so it is not a version to
+# compare with: the first real one would seem to have added everything that is in it. On December 26,
+# 2026 it was in 1,317 of the 2,288 packages that had changed within the hour.
+PLACEHOLDER = "0.0.0-stage"
+
 
 class Version(TypedDict):
     v: str
@@ -95,17 +101,18 @@ def build(document: Mapping[str, Any], people: People) -> Record:
     manifests = manifests if isinstance(manifests, Mapping) else {}
     taken_down = times.get("unpublished")
     tags = document.get("dist-tags")
+    latest = str(tags.get("latest") or "") if isinstance(tags, Mapping) else ""
     owners = document.get("maintainers")
     versions = [
         _version(v, m, seconds(times.get(v)), people)
         for v, m in manifests.items()
-        if isinstance(m, Mapping)
+        if isinstance(m, Mapping) and v != PLACEHOLDER
     ]
     return {
         "_id": document.get("name") or document["_id"],
         "rev": number(document["_rev"]),
         "modified": seconds(times.get("modified")),
-        "latest": str(tags.get("latest") or "") if isinstance(tags, Mapping) else "",
+        "latest": "" if latest == PLACEHOLDER else latest,
         "owners": sorted({people.mark(n) for p in owners if (n := _name(p))})
         if isinstance(owners, list)
         else [],
