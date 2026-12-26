@@ -55,7 +55,7 @@ if(CHECKER STREQUAL "thread")
   target_sources(server INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/tests/thread_checker.cc)
 endif()
 
-add_executable(scheduler src/main.cc)
+add_executable(scheduler src/scheduler_main.cc)
 target_link_libraries(scheduler PRIVATE server absl::flags absl::flags_parse absl::flags_usage strict)
 
 # Always this exact copy, never one that happens to be installed on the machine.
