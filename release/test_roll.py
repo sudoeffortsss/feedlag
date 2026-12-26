@@ -499,9 +499,16 @@ def test_silence_cannot_be_left_out(cluster: Cluster) -> None:
     assert go(cluster, Bell(cluster, silent_from=0), despite=["WorkersFail"])[0] == r.NOT_STARTED
 
 
-@pytest.mark.parametrize("names", [[], ["WorkersFail", "UpdatesOverdue"]])
+@pytest.mark.parametrize(
+    ("said", "names"),
+    [
+        ([], []),  # by hand
+        (["--despite", ""], []),  # by the machine, when nobody named one
+        (["--despite", "WorkersFail UpdatesOverdue"], ["WorkersFail", "UpdatesOverdue"]),
+    ],
+)
 def test_the_names_get_from_the_command_line_to_the_roll(
-    monkeypatch: pytest.MonkeyPatch, names: list[str]
+    monkeypatch: pytest.MonkeyPatch, said: list[str], names: list[str]
 ) -> None:
     given: list[Any] = []
 
@@ -511,7 +518,7 @@ def test_the_names_get_from_the_command_line_to_the_roll(
 
     monkeypatch.setattr(r, "roll", pretend)
     monkeypatch.setattr("signal.signal", lambda *_: None)
-    monkeypatch.setattr("sys.argv", ["roll.py", "--despite", " ".join(names), NEW])
+    monkeypatch.setattr("sys.argv", ["roll.py", *said, NEW])
     assert r.main() == 0
     assert (given[3], given[-1]) == (NEW, names)
 
@@ -672,6 +679,12 @@ def ask(folder: Path, *, despite: str = "", refuses: bool = False) -> tuple[bool
     done = subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True)
     said = (folder / "said").read_text().split("\0")
     return done.returncode == 0, (folder / "output").read_text(), said
+
+
+def test_nobody_is_named_unless_somebody_does_it() -> None:
+    """A name that stays in the form would leave that alarm out of every release."""
+    on = yaml.safe_load(RELEASE.read_text())[True]  # what YAML makes of the word "on"
+    assert "default" not in on["workflow_dispatch"]["inputs"]["despite"]
 
 
 needs_jq = pytest.mark.skipif(shutil.which("jq") is None, reason="GitHub's machines have jq")

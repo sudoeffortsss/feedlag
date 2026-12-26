@@ -341,6 +341,7 @@ def on_the_machine(cloud: Cloud, folder: Path, despite: str, flock: str = "") ->
     document = json.loads(cloud.client("ssm").get_document(Name="feedlag-roll")["Content"])
     [step] = document["mainSteps"]
     script = "\n".join(step["inputs"]["runCommand"])
+    despite = despite or document["parameters"]["despite"]["default"]  # as GitHub leaves it out
     for blank, value in {"despite": despite, "image": GIVEN["image"]}.items():
         script = script.replace("{{ " + blank + " }}", value)
     for place in ("/usr/local/bin", "/run"):
