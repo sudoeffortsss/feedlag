@@ -71,6 +71,22 @@ The commands need the development tools: `make env && . .venv/bin/activate`.
 | `kill -9` on a worker with an update in its hands, 20 times | 0 of 759 updates lost | `python -m drills kill-worker --times 20` |
 | The same with a worker that takes each message off the queue before the work is done | 28 of 759 lost, so the count does notice | add `--careless` |
 
+## What the real feed taught
+
+The tests were green, and then it ran on the real feed. Every change it named in the first hour was
+checked by hand, and two kinds were wrong every time:
+
+- **"Somebody new published this."** The packages had moved to publishing from GitHub Actions, and
+  npm shows that as the publisher.
+- **"This version now runs a script on install."** Since October 2026 npm puts an empty version
+  `0.0.0-stage` into a new package while the first real one waits for approval. Compared with that,
+  every first version has added everything.
+
+The made-up packages in the tests had neither, because whoever made them up did not know. With the
+rules corrected, the same 4,397 versions give 1 new publisher where there were 143, and 1 added
+script where there were 6. Both were looked at, and both are true. What it names is a fact and not
+a verdict: people do hand packages over.
+
 ## What it does not do
 
 - npm's feed shows only the last change of each package. If one changes again before we have looked,

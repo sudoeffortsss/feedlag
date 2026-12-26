@@ -111,6 +111,12 @@ def test_a_line_that_makes_no_sense_does_not_hold_up_the_page(
     assert len(caplog.records) == 3
 
 
+def test_half_a_page_is_no_page(server: Server) -> None:
+    server.answers["feed"] = (200, {}, b'{"results": [{"seq": 7, "id": "p", "chan')
+    with pytest.raises(FeedUnavailable, match="cut short"):
+        client(server).page(4, 10)
+
+
 def test_a_name_with_a_slash_is_one_name(server: Server) -> None:
     server.answers["document"] = (200, {}, b"{}")
     client(server).document("@scope/p")
