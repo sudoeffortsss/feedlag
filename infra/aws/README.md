@@ -215,6 +215,9 @@ numbers, but no mail has ever come. And none of this has been on a real account 
 
 ## Good to know
 
+- MongoDB's free size holds 512 MB, counted without compression and with the indexes. The 8,605 records
+  of the first hours on the real feed took 16 KB each on average, and a few took more than a megabyte.
+  So it is full after about thirteen hours. Nothing is lost then, but nothing gets finished either.
 - 2 GB is the least k3s asks for on its main machine, and that is all a `t4g.small` has. The C++
   scheduler with every npm package in memory does not fit next to it.
 - The files in `k8s/`, `monitor/` and `release/roll.py` go to the main machine once, when it is new.
