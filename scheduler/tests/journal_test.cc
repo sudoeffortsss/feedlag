@@ -2,17 +2,59 @@
 // cut off, and anything stranger than that stops the program instead of being guessed at.
 #include "journal.h"
 
+#include <dlfcn.h>
+#include <fcntl.h>
 #include <gtest/gtest.h>
 #include <sys/resource.h>
+#include <unistd.h>
 
+#include <cerrno>
 #include <chrono>
 #include <csignal>
+#include <cstdarg>
 #include <fstream>
 #include <iterator>
 #include <string>
 #include <vector>
 
 #include "folder.h"
+
+namespace {
+
+int flushes = 0;      // how often the disk was asked to save everything
+int flush_error = 0;  // what the next ones fail with, 0 for not at all
+
+int flush(int (*really)(int), int file) {
+  ++flushes;
+  if (flush_error == 0) return really(file);
+  errno = flush_error;
+  return -1;
+}
+
+}  // namespace
+
+// In this program these two take the place of the system's own, so that a flush can be made to
+// fail.
+extern "C" int fsync(int file) {
+  static const auto really = reinterpret_cast<int (*)(int)>(dlsym(RTLD_NEXT, "fsync"));
+#ifdef F_FULLFSYNC
+  return really(file);  // on a Mac this is only the way out, and it works
+#else
+  return flush(really, file);
+#endif
+}
+
+#ifdef F_FULLFSYNC
+extern "C" int fcntl(int file, int command, ...) {
+  static const auto really = reinterpret_cast<int (*)(int, int, ...)>(dlsym(RTLD_NEXT, "fcntl"));
+  if (command == F_FULLFSYNC) return flush([](int f) { return really(f, F_FULLFSYNC); }, file);
+  va_list more;
+  va_start(more, command);
+  void* argument = va_arg(more, void*);
+  va_end(more);
+  return really(file, command, argument);
+}
+#endif
 
 namespace feedlag {
 namespace {
@@ -181,6 +223,41 @@ TEST(JournalDeathTest, AFullDiskStopsTheProgramAndNothingWrittenBeforeIsLost) {
   EXPECT_EQ(std::to_string(after.changes.size()), contents(folder.name + "/promised"));
   EXPECT_GT(after.journal.cut_off(), 0U);
 }
+
+TEST(Journal, EveryWriteIsFollowedByAFlush) {
+  Folder folder;
+  Opened opened(folder.journal());
+  for (Slot n = 0; n < 3; ++n) {
+    const int before = flushes;
+    opened.journal.write({put(n, "a")}, n + 1);
+    EXPECT_EQ(flushes, before + 1);
+  }
+}
+
+// A flush that failed cannot be made good by another one. The system may have thrown away what it
+// could not save, and the second one then has nothing to complain about.
+TEST(JournalDeathTest, AFailedFlushStopsTheProgram) {
+  Folder folder;
+  Opened opened(folder.journal());
+  EXPECT_EXIT(
+      {
+        flush_error = EIO;
+        opened.journal.write({put(0, "a")}, 1);
+      },
+      ExitedWithCode(1), "cannot save .*: Input/output error");
+}
+
+#ifdef F_FULLFSYNC
+TEST(Journal, ADiskWithoutTheFullFlushGetsThePlainOne) {
+  Folder folder;
+  for (const int error : {ENOTSUP, ENOTTY}) {
+    flush_error = error;
+    Opened(folder.journal()).journal.write({put(static_cast<Slot>(error), "a")}, error);
+    flush_error = 0;
+  }
+  EXPECT_EQ(Opened(folder.journal()).changes.size(), 2U);
+}
+#endif
 
 TEST(Journal, StartingOverKeepsTheTableAndDropsTheHistory) {
   Folder folder;

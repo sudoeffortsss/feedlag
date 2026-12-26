@@ -169,10 +169,15 @@ void Journal::append(std::string_view bytes) {
 void Journal::to_disk(int file) const {
   const auto started = std::chrono::steady_clock::now();
 #ifdef F_FULLFSYNC
-  // On a Mac, fsync alone stops at the drive's own memory. Not every disk can do this, though.
-  if (fcntl(file, F_FULLFSYNC) != 0)
+  // On a Mac, fsync alone stops at the drive's own memory. Only a disk that does not know this
+  // command gets the plain one instead. Any other error is one.
+  if (fcntl(file, F_FULLFSYNC) != 0) {
+    const bool unknown = errno == ENOTSUP || errno == ENOTTY;
+    if (!unknown || fsync(file) != 0) trouble("save");
+  }
+#else
+  if (fsync(file) != 0) trouble("save");
 #endif
-    if (fsync(file) != 0) trouble("save");
 
   // Nobody gets an answer in the meantime, so whoever wonders why should find this.
   const std::chrono::duration<double> took = std::chrono::steady_clock::now() - started;
