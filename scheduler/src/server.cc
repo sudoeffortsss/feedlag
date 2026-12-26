@@ -192,10 +192,11 @@ Loop::Answer Service::hear(const std::shared_ptr<Connection>& from, const api::F
                     table.later(said.later().ticket(), said.later().wait_ms(), now));
     case api::FromWorker::kSlowDown: {
       table.pause(said.slow_down().wait_ms(), now);
-      const Ms pause = table.paused_until() - now;
-      return [=, this] {
-        for (const auto& [id, connection] : connections_) connection->send(slow_down(pause));
-      };
+      const api::ToWorker message = slow_down(table.paused_until() - now);
+      // The one thing that does not wait for the disk. It promises nothing, and every millisecond
+      // is one in which another worker may ask npm.
+      for (const auto& [id, connection] : connections_) connection->send(message);
+      return {};
     }
     default:
       return [=] {
