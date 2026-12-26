@@ -73,6 +73,8 @@ def test_a_version_that_only_calls_itself_a_placeholder() -> None:
         ("install_script_added", "0.0.0-stage"),
         ("new_publisher", "0.0.0-stage"),
     ]
+    first_of_all = rec(1, {"0.0.0-stage": (T0 + 1, manifest("mallory", script=True))})
+    assert [x["v"] for x in first_of_all["versions"]] == ["0.0.0-stage"]  # npm's own does nothing
 
 
 def test_quiet_for_a_year_and_then_a_release() -> None:
