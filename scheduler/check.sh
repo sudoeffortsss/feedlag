@@ -18,7 +18,9 @@ fi
 
 cmake -S . -B "build/$kind" -G Ninja -DCHECKER="$checker" >/dev/null
 cmake --build "build/$kind" -j "${JOBS:-2}"
-ctest --test-dir "build/$kind" --output-on-failure -j "${JOBS:-2}"
+# The longest one takes 16 seconds on a laptop. One that hangs should say so, and not just use up
+# the time of the whole job.
+ctest --test-dir "build/$kind" --output-on-failure --timeout 300 -j "${JOBS:-2}"
 
 # The same program as a process of its own, through the adapter the pipeline uses. That takes more
 # than a minute each time. On a laptop it is worth it in the plain build and under the thread checker.
