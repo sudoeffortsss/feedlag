@@ -61,7 +61,7 @@ def test_the_numbers(box: OneBox) -> None:
         ("broken", "broken 4 times")
     ]
     assert got["npm_requests"] == 50
-    assert got["minutes"] == [[box.clock.now(), 5, 2, got["oldest"]]]
+    assert got["minutes"] == [[box.clock.now(), 5, 2]]
     assert [c["package"] for c in got["changes"]] == ["quiet"]
     assert dict(got["found"]) == {
         "woke_up": 1,

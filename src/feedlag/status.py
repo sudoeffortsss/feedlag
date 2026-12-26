@@ -78,21 +78,18 @@ def look(ledger: Ledger, queue: Queue, now: float) -> dict[str, Any]:
         "oldest": round(oldest),
         "overdue": round(late),
         "why": Counter(why(e) for e in waiting).most_common(),
-        "slowest": [_line(e) | {"why": why(e), "next_at": e.next_at} for e in waiting[:8]],
         "parked": aside,
-        "set_aside": [_line(e) | {"why": e.reason} for e in reversed(parked[-8:])],
+        "set_aside": [
+            {"package": e.update.package, "seen_at": e.update.seen_at, "why": e.reason}
+            for e in reversed(parked[-8:])
+        ],
     }
-
-
-def _line(entry: Entry) -> dict[str, Any]:
-    u = entry.update
-    return {"package": u.package, "rev": u.rev, "seen_at": u.seen_at, "tries": entry.tries}
 
 
 def write_down(ledger: Ledger, queue: Queue, now: float) -> None:
     """One dot on the graphs. Called once a minute."""
     seen = look(ledger, queue, now)
-    ledger.keep_report("minute", now, {k: seen[k] for k in ("seen", "open", "parked", "oldest")})
+    ledger.keep_report("minute", now, {k: seen[k] for k in ("seen", "open")})
     if checks := ledger.reports("books", 1):
         metrics.LOST.set(checks[0]["lost"])
         metrics.CHECKED_AT.set(checks[0]["at"])
@@ -104,7 +101,7 @@ def snapshot(ledger: Ledger, queue: Queue, records: Records, now: float) -> dict
     return {
         "at": now,
         **look(ledger, queue, now),
-        "minutes": [[m["at"], m["seen"], m["open"], m["oldest"]] for m in reversed(minutes)],
+        "minutes": [[m["at"], m["seen"], m["open"]] for m in reversed(minutes)],
         "npm_requests": sum(ledger.added_up("npm", month).values()),
         "npm_limit": NPM_LIMIT,
         "checks": ledger.reports("books", 24),
