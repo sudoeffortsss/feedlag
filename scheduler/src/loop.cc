@@ -30,9 +30,8 @@ Ms Loop::now() const {
 }
 
 void Loop::run(const Deliver& deliver) {
-  std::vector<Task> tasks;
-  std::vector<Answer> answers;
   for (;;) {
+    std::vector<Task> tasks;
     {
       const std::chrono::milliseconds quiet(std::max<Ms>(0, table_.next() - now()));
       std::unique_lock lock(mutex_);
@@ -40,20 +39,22 @@ void Loop::run(const Deliver& deliver) {
       if (stopping_ && mailbox_.empty()) return;
       tasks.swap(mailbox_);
     }
-    const Ms moment = now();
-    for (Task& task : tasks) {
-      if (Answer answer = task(table_, moment)) answers.push_back(std::move(answer));
-    }
-    const Table::Turn turn = table_.tick(moment);
-
-    journal_.write(table_.take_changes(), moment);
-
-    for (Answer& answer : answers) answer();
-    deliver(turn);
-    tasks.clear();
-    answers.clear();
-    if (journal_.changes() > 2 * table_.size() + slack_) journal_.start_over(table_, moment);
+    turn(tasks, now(), deliver);
   }
+}
+
+void Loop::turn(const std::vector<Task>& tasks, Ms moment, const Deliver& deliver) {
+  std::vector<Answer> answers;
+  for (const Task& task : tasks) {
+    if (Answer answer = task(table_, moment)) answers.push_back(std::move(answer));
+  }
+  const Table::Turn turn = table_.tick(moment);
+
+  journal_.write(table_.take_changes(), moment);
+
+  for (const Answer& answer : answers) answer();
+  deliver(turn);
+  if (journal_.changes() > 2 * table_.size() + slack_) journal_.start_over(table_, moment);
 }
 
 }  // namespace feedlag

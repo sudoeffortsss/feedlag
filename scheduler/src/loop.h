@@ -30,6 +30,10 @@ class Loop {
   void run(const Deliver& deliver);  // returns after stop()
   void stop();
 
+  // One round, at a moment the caller names. All that run() adds is the waiting and the clock, so
+  // a test can go through this at whatever time it likes.
+  void turn(const std::vector<Task>& tasks, Ms moment, const Deliver& deliver);
+
  private:
   // Starts at the time of day and from then on only counts, so setting the computer's clock back
   // changes nothing here.
