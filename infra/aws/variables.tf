@@ -79,6 +79,21 @@ variable "spare" {
   default     = true
 }
 
+variable "cpu_credits" {
+  description = <<-EOT
+    For its price a t4g.small may use a fifth of its two processors. "unlimited" lets it go on at full
+    speed when there is more to do, for 4 cents an hour and processor. "standard" never costs more, but
+    a new machine then starts at a fifth of its speed, and that is when it has the most to do.
+  EOT
+  type        = string
+  default     = "unlimited"
+
+  validation {
+    condition     = contains(["unlimited", "standard"], var.cpu_credits)
+    error_message = "AWS knows unlimited and standard."
+  }
+}
+
 variable "budget_usd" {
   description = "Send a mail when a month has cost this much."
   type        = number

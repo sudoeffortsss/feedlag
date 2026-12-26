@@ -191,6 +191,11 @@ About $2.66 a day in us-east-1, at AWS's public prices of December 2026. MongoDB
 | queue, ledger and raw files, for 126,250 updates | 1.35 |
 | workers asking an empty queue, at most | 0.08 |
 
+For its price a `t4g.small` may use a fifth of its two processors. When it needs more, AWS takes 4
+cents for each hour of a processor. If all three machines never rested, that would be $4.61 a day on
+top. `cpu_credits = "standard"` in the settings rules it out, but then a new machine starts at a fifth
+of its speed, and has to unpack everything with that.
+
 126,250 a day is npm's average over 37 days, worked out from the numbers in its feed. What they cost
 is counted, not guessed:
 

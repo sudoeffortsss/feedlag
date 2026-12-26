@@ -64,6 +64,17 @@ run "workers_are_spare_machines_unless_the_account_has_none" {
   }
 }
 
+run "a_new_machine_starts_at_full_speed" {
+  command = plan
+  assert {
+    condition = (
+      aws_instance.main.credit_specification[0].cpu_credits == "unlimited"
+      && aws_launch_template.worker.credit_specification[0].cpu_credits == "unlimited"
+    )
+    error_message = "With standard a new t4g has a fifth of its speed to unpack everything with."
+  }
+}
+
 run "free_credits_do_not_keep_the_budget_silent" {
   command = plan
 

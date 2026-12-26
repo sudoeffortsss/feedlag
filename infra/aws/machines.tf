@@ -119,9 +119,8 @@ resource "aws_instance" "main" {
     encrypted   = true
   }
 
-  # Without this, a t4g that stays busy is billed extra.
   credit_specification {
-    cpu_credits = "standard"
+    cpu_credits = var.cpu_credits
   }
 
   # Containers ask for the machine's role from one step further away, hence 2.
@@ -155,7 +154,7 @@ resource "aws_launch_template" "worker" {
   }
 
   credit_specification {
-    cpu_credits = "standard"
+    cpu_credits = var.cpu_credits
   }
 
   metadata_options {
