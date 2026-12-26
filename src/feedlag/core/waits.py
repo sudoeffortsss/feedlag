@@ -26,7 +26,7 @@ _AFTER: dict[Kind, tuple[float, ...]] = {
 _MOST = {Kind.OLDER: 16, Kind.MISSING: 16, Kind.BROKEN: 4}
 _AFTER_OUR_FAULT = (30.0, 60.0, 120.0, 300.0, 900.0)
 LONGEST = 900.0
-GIVE_UP_AFTER = 86_400.0  # a whole day of trying, whatever the reason
+GIVE_UP_AFTER = 86_400.0  # a whole day of trying, whatever the reason, while others get through
 
 
 def before_first(rev: int) -> float:

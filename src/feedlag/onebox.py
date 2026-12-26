@@ -48,12 +48,13 @@ class OneBox:
 
         Without `finish` everything stops at that moment, in the middle of whatever is going on.
         """
+        worker = None
         while finish or self.clock.now() < until:
             now = self.clock.now()
             if now < until and now >= self._next_page:
                 self.poller.run_once()
                 self._next_page = now + self.poller.every
-            worker = self.worker()
+            worker = worker or self.worker()  # after the first page: it asks since when we watch
             for job in self.queue.take(10):
                 worker.handle(job)
             soon = [t for t in (self.queue.next_at(),) if t is not None]

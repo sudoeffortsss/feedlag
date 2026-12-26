@@ -8,6 +8,7 @@ another one, and the ledger and the conditional write make the second run harmle
 from __future__ import annotations
 
 import logging
+import math
 import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -52,6 +53,7 @@ class Worker:
         self.records, self.raw, self.people, self.clock = records, raw, people, clock
         self.watching_since, self.name, self._shorten = int(watching_since), name, shorten
         self._one_big = threading.Lock()
+        self._through_at = -math.inf  # when we last got one from npm all the way into the records
 
     def handle(self, job: Job) -> State:
         """Returns where the update stands now. OPEN means it will be looked at again later."""
@@ -92,6 +94,7 @@ class Worker:
             return self._again(job, entry, answer)
         self.raw.keep_record(update, fresh)
         rev = self._save(fresh)
+        self._through_at = self.clock.now()
         return self._settle(job, State.GONE if answer.kind is Kind.GONE else State.RECORDED, rev)
 
     def _ask(self, update: Update) -> tuple[Answer, Record | None]:
@@ -167,7 +170,11 @@ class Worker:
         return State.OPEN
 
     def _too_long(self, entry: Entry, now: float) -> bool:
-        return now - entry.trying_since(now) >= self._shorten(waits.GIVE_UP_AFTER)
+        """A whole day of trying, while others got through. If nobody did, npm or our database is
+        down, and that says nothing about this update. So it is not given up.
+        """
+        since = entry.trying_since(now)
+        return now - since >= self._shorten(waits.GIVE_UP_AFTER) and self._through_at > since
 
 
 def work(worker: Worker, stop: Sequence[bool], *, at_once: int = 8, idle: float = 1.0) -> None:

@@ -274,16 +274,18 @@ class DownRecords(MemoryRecords):
         return super().load(package)
 
 
-def test_our_own_database_being_down_is_not_a_death(npm: FakeNpm, clock: JumpClock) -> None:
+def test_two_days_without_our_database_need_no_person(npm: FakeNpm, clock: JumpClock) -> None:
+    """Nobody dies of it, and it says nothing about this one update."""
     records = DownRecords()
     box = OneBox(npm, clock, People(b"a test key, sixteen or more"), records=records)
     update = Update("old-news", 1, 1_003, False, START)
     box.queue.put([update], 0)
-    for _ in range(10):
+    worker = box.worker()
+    while clock.time < START + 2 * DAY:
         clock.time = max(clock.time, box.queue.next_at() or 0)
         [job] = box.queue.take(1)
         with pytest.raises(ConnectionError):
-            box.worker().handle(job)
+            worker.handle(job)
     records.down = False
     box.run(0)
     entry = line(box, "old-news", 1)
@@ -380,27 +382,35 @@ def test_one_garbled_answer_after_patient_ones_is_not_the_end(box: OneBox, npm: 
     assert line(box).times("older") > 3  # patience and garbage are counted apart
 
 
-def test_npm_being_down_for_hours_does_not_need_a_person(box: OneBox, npm: FakeNpm) -> None:
-    npm.busy_until = START + 4 * 3600
+def test_two_days_without_npm_need_no_person(box: OneBox, npm: FakeNpm) -> None:
+    npm.busy_until = START + 2 * DAY
     for n in range(20):
         npm.change(pad(5) | {"_id": f"p{n}", "name": f"p{n}"}, START + 60 + n)
     box.run(START + 300)
     assert {e.state for e in box.ledger.everything()} == {State.RECORDED}
 
 
-class NeverStored(MemoryRecords):
+class OneTooLarge(MemoryRecords):
     def save(self, record: Record, expected_rev: int | None) -> bool:
-        raise ValueError("too large")  # what MongoDB says to more than 16 MB
+        if record["_id"] == "old-news":
+            raise ValueError("too large")  # what MongoDB says to more than 16 MB
+        return super().save(record, expected_rev)
 
 
 def test_what_we_can_never_store_is_set_aside_after_a_day(npm: FakeNpm, clock: JumpClock) -> None:
-    box = OneBox(npm, clock, People(b"a test key, sixteen or more"), records=NeverStored())
+    """Others got through in that time, so it is this one."""
+    box = OneBox(npm, clock, People(b"a test key, sixteen or more"), records=OneTooLarge())
+    another = Job(npm.change(pad(5), START), "0")
     box.queue.put([Update("old-news", 1, 1_003, False, START)], 0)
+    worker = box.worker()
     while (at := box.queue.next_at()) is not None:
         clock.time = max(clock.time, at)
         [job] = box.queue.take(1)
         with pytest.raises(ValueError, match="too large"):
-            box.worker().handle(job)
+            worker.handle(job)
+        if len(npm.asked) == 3:
+            assert worker.handle(another) is State.RECORDED
+    npm.asked = [x for x in npm.asked if x[1] == "old-news"]
     entry = line(box, "old-news", 1)
     assert (entry.state, entry.deaths) == (State.PARKED, 0)
     assert entry.reason == f"our side failed: ValueError, {len(npm.asked)} times"
