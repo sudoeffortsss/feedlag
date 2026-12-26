@@ -2,6 +2,7 @@
 # Does k3s come up with our image? Is an update lost? Is a version that cannot start taken back? AWS,
 # npm and the database are stand-ins. Only by hand: gh workflow run machine -f image=ghcr.io/...
 name: machine
+run-name: machine ${{ inputs.image }} # so that a green run says which image it was
 
 on:
   workflow_dispatch:
