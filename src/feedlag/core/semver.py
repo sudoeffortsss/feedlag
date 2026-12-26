@@ -32,12 +32,16 @@ def previous(version: str, others: Iterable[str]) -> str | None:
     """The highest version below `version`.
 
     A release is compared with the release before it, not with its own betas. If there is no lower
-    release, any lower version will do.
+    release, any lower version will do. If it is lower than all the others, the lowest of them is
+    the closest there is.
     """
     mine = key(version)
     if mine is None:
         return None
-    lower = [(k, v) for v in others if (k := key(v)) is not None and k < mine]
+    known = [(k, v) for v in others if (k := key(v)) is not None and k != mine]
+    lower = [pair for pair in known if pair[0] < mine]
     if mine[3] == 1:
         lower = [pair for pair in lower if pair[0][3] == 1] or lower
-    return max(lower)[1] if lower else None
+    if lower:
+        return max(lower)[1]
+    return min(known)[1] if known else None

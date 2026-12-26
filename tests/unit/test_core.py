@@ -54,7 +54,8 @@ def test_not_a_version(bad: str) -> None:
         ("2.0.0", ["1.9.0", "2.0.0-beta.1"], "1.9.0"),
         ("2.0.0", ["2.0.0-beta.1", "2.0.0-beta.2"], "2.0.0-beta.2"),
         ("2.0.0-beta.2", ["1.9.0", "2.0.0-beta.1"], "2.0.0-beta.1"),
-        ("1.0.0", ["1.0.0", "2.0.0", "not-a-version"], None),
+        ("1.0.0", ["1.0.0", "not-a-version"], None),
+        ("0.0.1", ["3.0.0", "2.0.0", "not-a-version"], "2.0.0"),  # lower than all of them
     ],
 )
 def test_the_version_before(version: str, others: list[str], expected: str | None) -> None:

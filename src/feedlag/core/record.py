@@ -21,6 +21,9 @@ RUNS_ON_INSTALL = ("preinstall", "install", "postinstall")
 # approve it (https://docs.npmjs.com/staged-publishing). Nobody wrote it, so it is not a version to
 # compare with: the first real one would seem to have added everything that is in it. On December
 # 26, 2026 it was in 1,317 of the 2,288 packages that had changed within the hour.
+#
+# Anybody could give a version of theirs this name, to be overlooked. So it only counts as npm's own
+# where npm puts it, before every other version. That moment is on npm's clock, nobody can fake it.
 PLACEHOLDER = "0.0.0-stage"
 
 # When a package is published by the build system of its project, npm gives one of these names. They
@@ -110,17 +113,20 @@ def build(document: Mapping[str, Any], people: People) -> Record:
     versions = [
         _version(v, m, seconds(times.get(v)), people)
         for v, m in manifests.items()
-        if isinstance(m, Mapping) and v != PLACEHOLDER
+        if isinstance(m, Mapping)
     ]
+    versions.sort(key=lambda x: (x["at"], x["v"]))
+    if versions and versions[0]["v"] == PLACEHOLDER:
+        versions, latest = versions[1:], "" if latest == PLACEHOLDER else latest
     return {
         "_id": document.get("name") or document["_id"],
         "rev": number(document["_rev"]),
         "modified": seconds(times.get("modified")),
-        "latest": "" if latest == PLACEHOLDER else latest,
+        "latest": latest,
         "owners": sorted({people.mark(n) for p in owners if (n := _name(p))})
         if isinstance(owners, list)
         else [],
-        "versions": sorted(versions, key=lambda x: (x["at"], x["v"])),
+        "versions": versions,
         "gone_at": (seconds(taken_down.get("time")) if isinstance(taken_down, Mapping) else 0)
         if taken_down and not manifests
         else None,

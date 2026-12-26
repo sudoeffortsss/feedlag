@@ -73,6 +73,9 @@ removed version. Here they stay.
 - npm's feed shows only the last change of each package. If one changes twice within 15 seconds,
   nobody ever sees the first. "None is missing" means every update the feed has shown us.
 - People are never named. Who published a version is stored as a mark made with a secret key.
+- npm calls every project that publishes from GitHub "GitHub Actions". Which repository a version was
+  built from is not stored here, so a package that is suddenly published from somebody else's
+  repository looks the same as before.
 - There is one poller. If its machine dies, nothing is lost, but nothing new is heard until another
   one starts.
 - It has run on a laptop, not on AWS yet. The files for it are here and have been tried against a

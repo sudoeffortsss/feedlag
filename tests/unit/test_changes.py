@@ -65,6 +65,16 @@ def test_npms_own_placeholder_is_not_a_version() -> None:
     assert kinds(rec(3, later), rec(4, without)) == []  # and nothing has disappeared
 
 
+def test_a_version_that_only_calls_itself_a_placeholder() -> None:
+    """Somebody gets into an old package and gives a bad version the name we leave out."""
+    bad = BASE | {"0.0.0-stage": (T0 + 1, manifest("mallory", script=True))}
+    got = found(rec(3, BASE), rec(4, bad))
+    assert [(c["kind"], c["version"]) for c in got] == [
+        ("install_script_added", "0.0.0-stage"),
+        ("new_publisher", "0.0.0-stage"),
+    ]
+
+
 def test_quiet_for_a_year_and_then_a_release() -> None:
     late = (T0 - 5 * DAY) + 365 * DAY
     assert kinds(rec(3, BASE), rec(4, BASE | {"1.1.1": (late, manifest())})) == ["woke_up"]
