@@ -23,6 +23,12 @@ def wait_until(true: Callable[[], object], seconds: float = 30.0) -> None:
         time.sleep(0.05)
 
 
+def as_if_typed_by_a_person() -> None:
+    """What a shell starts in the background ignores Ctrl-C, and so does everything below it."""
+    for sent in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sent, signal.SIG_DFL)
+
+
 def processes(home: Path) -> dict[int, str]:
     """Those that belong to this folder: the database by its command line, ours by their starter."""
     listed = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True)
@@ -47,7 +53,10 @@ def start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[], subpr
         (tmp_path / "env").unlink(missing_ok=True)
         command = [sys.executable, "-m", "feedlag.cli", "local", "--home", str(tmp_path)]
         command += ["--port", str(free_port())]
-        started = subprocess.Popen(command, stdout=subprocess.DEVNULL)
+        with (tmp_path / "said").open("a") as said:
+            started = subprocess.Popen(
+                command, stdout=said, stderr=said, preexec_fn=as_if_typed_by_a_person
+            )
         wait_until((tmp_path / "env").exists)
         wait_until(lambda: len(processes(tmp_path)) == 6)
         return started
@@ -66,7 +75,7 @@ def test_nothing_is_left_behind(
     assert refused.returncode == 1
     assert "in use by another feedlag local" in refused.stderr
     ours.send_signal(sent)
-    assert ours.wait(30) == 0
+    assert ours.wait(30) == 0, (tmp_path / "said").read_text()
     assert processes(tmp_path) == {}
 
 
@@ -79,7 +88,7 @@ def test_what_ends_is_started_again(
     os.kill(poller, signal.SIGKILL)
     wait_until(lambda: len(processes(tmp_path).keys() - before.keys()) == 1)
     ours.send_signal(signal.SIGINT)
-    assert ours.wait(30) == 0
+    assert ours.wait(30) == 0, (tmp_path / "said").read_text()
 
 
 def test_the_starter_itself_is_killed(
@@ -98,5 +107,5 @@ def test_the_starter_itself_is_killed(
     again = start()  # the old database is still there and has to go first
     assert len([c for c in processes(tmp_path).values() if "--dbpath" in c]) == 1
     again.terminate()
-    assert again.wait(30) == 0
+    assert again.wait(30) == 0, (tmp_path / "said").read_text()
     assert processes(tmp_path) == {}
