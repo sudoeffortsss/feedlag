@@ -1,0 +1,47 @@
+# The alarm that looks at seven days, with made-up numbers for up to thirteen of them.
+# promtool test rules monitor/alarms_over_days.yml
+#
+# It has a file of its own because alarms_ring.yml looks every 15 seconds, and thirteen days of that
+# take half a minute to play.
+#
+# There is one value an hour. The first test has real days: 50 hours at 4,807 questions, 50 at
+# 4,718, 39 at 6,115, 36 at 6,571 and 20 at 5,903, from Thursday, December 10, 2026. They are worked
+# out from the sequence numbers of the feed, at 0.95 questions for each update.
+rule_files: [alarms.yml]
+evaluation_interval: 10m
+tests:
+  - name: the week before Christmas 2026, busy from Monday to Friday
+    interval: 1h
+    input_series:
+      - {series: 'feedlag_npm_requests_total{pod="worker-1",what="document"}', values: "0+4807x50 245068+4718x49 482365+6115x38 721306+6571x35 957194+5903x19"}
+    promql_expr_test:
+      # That Thursday alone was over the line.
+      - {expr: 'sum(increase(feedlag_npm_requests_total[1d])) * 30 > bool 4500000', eval_time: 174h, exp_samples: [{value: 1, labels: "{}"}]}
+    alert_rule_test:
+      - {eval_time: 138h, alertname: TooManyRequests, exp_alerts: []}
+      - {eval_time: 174h, alertname: TooManyRequests, exp_alerts: []}
+      - {eval_time: 194h, alertname: TooManyRequests, exp_alerts: []}
+
+  - name: a week as on average, and from then on a quarter more updates
+    interval: 1h
+    input_series:
+      - {series: 'feedlag_npm_requests_total{pod="worker-1",what="document"}', values: "0+5257x168 889686+6510x139"}
+    alert_rule_test:
+      - {eval_time: 300h, alertname: TooManyRequests, exp_alerts: []}
+      - eval_time: 304h
+        alertname: TooManyRequests
+        exp_alerts:
+          - exp_annotations:
+              summary: In the last seven days we asked npm as often as 4.52M times a month. It draws the line at 5 million.
+
+  - name: a program in its first week asks as fast as it may
+    interval: 1h
+    input_series:
+      - {series: 'feedlag_npm_requests_total{pod="worker-1",what="document"}', values: "0+11700x100"}
+    alert_rule_test:
+      - {eval_time: 72h, alertname: TooManyRequests, exp_alerts: []}
+      - eval_time: 96h
+        alertname: TooManyRequests
+        exp_alerts:
+          - exp_annotations:
+              summary: In the last seven days we asked npm as often as 4.814M times a month. It draws the line at 5 million.

@@ -133,15 +133,3 @@ tests:
           - exp_annotations:
               summary: 59 updates were set aside in an hour. A few a day are normal.
               look: feedlag parked says why.
-
-  - name: we ask npm twice a second, all day
-    interval: 1m
-    input_series:
-      - {series: 'feedlag_npm_requests_total{pod="worker-1",what="document"}', values: "0+120x3000"}
-    alert_rule_test:
-      - {eval_time: 12h, alertname: TooManyRequests, exp_alerts: []}
-      - eval_time: 26h
-        alertname: TooManyRequests
-        exp_alerts:
-          - exp_annotations:
-              summary: At this pace we ask npm 5.184M times a month. It draws the line at 5 million.

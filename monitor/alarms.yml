@@ -59,8 +59,13 @@ groups:
           summary: "{{ $value | humanize }} updates were set aside in an hour. A few a day are normal."
           look: feedlag parked says why.
 
+      # Seven days and not one: a busy working day alone comes to 4.7 million a month, and the
+      # weekend makes up for it. In its first week a program has asked for fewer days than are
+      # counted here, so this rings late. That does no harm, because npm's line is about a whole
+      # month. Three workers and the poller may ask 3.25 times a second. If they really did, it
+      # would ring on the fourth day, after a million questions.
       - alert: TooManyRequests
-        expr: sum(increase(feedlag_npm_requests_total[1d])) * 30 > 4500000
+        expr: sum(increase(feedlag_npm_requests_total[7d])) / 7 * 30 > 4500000
         for: 1h
         annotations:
-          summary: At this pace we ask npm {{ $value | humanize }} times a month. It draws the line at 5 million.
+          summary: In the last seven days we asked npm as often as {{ $value | humanize }} times a month. It draws the line at 5 million.

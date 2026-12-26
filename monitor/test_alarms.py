@@ -53,10 +53,11 @@ def test_the_ones_a_release_waits_for_ring_within_five_minutes(name: str) -> Non
 
 @pytest.mark.skipif(shutil.which("promtool") is None, reason="promtool comes with Prometheus")
 def test_each_alarm_rings_when_it_should_and_not_before() -> None:
-    """Prometheus itself plays made-up numbers through the rules, see alarms_ring.yml."""
+    """Prometheus itself plays made-up numbers through the rules."""
+    files = ["alarms_ring.yml", "alarms_over_days.yml"]
     ran = subprocess.run(
-        ["promtool", "test", "rules", "alarms_ring.yml"], cwd=HERE, capture_output=True, text=True
+        ["promtool", "test", "rules", *files], cwd=HERE, capture_output=True, text=True
     )
     assert ran.returncode == 0, ran.stdout + ran.stderr
-    tested = set(re.findall(r"alertname: (\w+)", (HERE / "alarms_ring.yml").read_text()))
+    tested = {n for f in files for n in re.findall(r"alertname: (\w+)", (HERE / f).read_text())}
     assert tested == {a["alert"] for a in ALARMS}
