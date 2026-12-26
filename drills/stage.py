@@ -99,6 +99,8 @@ class Stage:
         self.ledger = self.services.ledger
         self.poller = self._run("poller", [*REAL, "poll"], env)
         while (position := self.ledger.load_position()) is None:
+            if not self.poller.alive:
+                raise RuntimeError(f"the poller ended before it had begun, see {self.poller.log}")
             time.sleep(0.05)
         self.began = position.began
         work = [*OURS, self.setup.bad] if self.setup.bad else [*REAL, "work"]
