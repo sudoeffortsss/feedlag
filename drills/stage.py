@@ -119,7 +119,10 @@ class Stage:
 
     def _our_scheduler(self, binary: Path) -> dict[str, str]:
         port = local.free_port()
-        command = [str(binary), f"--listen=127.0.0.1:{port}", f"--journal={self.home}/journal"]
+        command = [
+            str(binary.resolve())
+        ]  # "./x" as a Path loses its dot, and is looked for in PATH
+        command += [f"--listen=127.0.0.1:{port}", f"--journal={self.home}/journal"]
         command += [f"--silence_ms={round(SILENCE * 1000 / self.setup.speed)}"]
         command += [f"--hold_ms={round(HOLD * 1000 / self.setup.speed)}"]
         self.scheduler = self._run("scheduler", command, {})
