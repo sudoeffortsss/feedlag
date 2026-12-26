@@ -23,8 +23,8 @@ RUNS_ON_INSTALL = ("preinstall", "install", "postinstall")
 # 26, 2026 it was in 1,317 of the 2,288 packages that had changed within the hour.
 #
 # Anybody could give a version of theirs this name, to be overlooked. So it only counts as npm's own
-# where npm puts it, before every other version, and if it does nothing on install. The moment it was
-# published is on npm's clock, nobody can fake it.
+# where npm puts it, before every other version, and if it does nothing on install. When it was
+# published is on npm's clock, and nobody can fake that.
 PLACEHOLDER = "0.0.0-stage"
 
 # When a package is published by the build system of its project, npm gives one of these names. They
