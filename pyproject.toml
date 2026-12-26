@@ -1,0 +1,58 @@
+[build-system]
+requires = ["setuptools>=80"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "feedlag"
+version = "0.1.0"
+description = "Record every update to the public npm registry, without losing one."
+requires-python = ">=3.13"
+dependencies = [
+  "boto3>=1.40",
+  "orjson>=3.11",
+  "prometheus-client>=0.22",
+  "pymongo>=4.13",
+  "urllib3>=2.5",
+]
+
+[project.optional-dependencies]
+dev = [
+  "boto3-stubs[dynamodb,s3,sqs]",
+  "hypothesis",
+  "moto[dynamodb,s3,server,sqs]",
+  "mypy",
+  "pytest",
+  "ruff",
+]
+
+[project.scripts]
+feedlag = "feedlag.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+feedlag = ["page/*", "py.typed"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "PT", "C4", "PIE", "RET"]
+
+[tool.mypy]
+strict = true
+python_version = "3.13"
+files = ["src", "tools", "drills"]
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["moto.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "src"]
+addopts = "-q --strict-markers"
+markers = ["needs_mongod: starts a private mongod on a free port"]
