@@ -17,7 +17,8 @@ When a machine is gone, its worker starts somewhere else after one and a half to
 seconds until Kubernetes calls the machine unreachable (its default), the 30 in these files, where the
 default is 300, and then the start. The updates the worker had in its hands come back from the queue
 after three minutes at the latest. These are the settings added up, not measured yet. AWS announces two
-minutes ahead that it wants a spare machine back, but nothing here listens to that.
+minutes ahead that it wants a spare machine back, but no worker hears of it. Only the group of machines
+reacts, and starts another one.
 
 ## Putting it on a cluster
 
