@@ -47,9 +47,11 @@ class Setup:
         return SILENCE if self.scheduler else HOLD
 
     def __str__(self) -> str:
-        queue = "our scheduler" if self.scheduler else "SQS (stand-in)" if self.aws else "a file"
         workers = f"{self.workers}{' careless' if self.careless else ''} workers"
-        return f"{workers}, queue: {queue}, npm: {'recorded' if self.tape else 'made up'}"
+        queue = "our scheduler" if self.scheduler else "SQS (stand-in)" if self.aws else "a file"
+        ledger = "DynamoDB (stand-in)" if self.aws else "a file"
+        npm = "recorded" if self.tape else "made up"
+        return f"{workers}, queue: {queue}, ledger: {ledger}, npm: {npm}"
 
 
 class Stage:

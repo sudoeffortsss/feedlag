@@ -17,7 +17,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from feedlag.ports import Clock
+import orjson
+
+from feedlag.core.revision import number
+from feedlag.ports import Clock, Update
 from tests.fakes.npm import DAY, FakeNpm, document, manifest, unpublished
 from tools.tape import TapeNpm
 
@@ -100,6 +103,23 @@ class Recorded(TapeNpm):
         super().__init__(tape, clock, start=math.inf)
 
     def play(self, seconds: float) -> float:
+        """Only the first `seconds` of it. After that npm stands still.
+
+        A document that belongs to a later line must not come out either. The comparison at the end
+        would take it for something we had missed.
+        """
         self.start = self.clock.now()
         self.lines = [(t, u) for t, u in self.lines if t <= seconds]
+        last = {u.package: u for _, u in self.lines}
+        for package, (times, bodies) in self.copies.items():
+            if u := last.get(package):
+                fits = [n for n, body in enumerate(bodies) if _covers(body, u)]
+                del times[fits[0] + 1 if fits else len(times) :]
+                del bodies[len(times) :]
         return min(seconds, self.length)
+
+
+def _covers(body: bytes, update: Update) -> bool:
+    if not body:
+        return update.deleted
+    return number(orjson.loads(body)["_rev"]) >= update.rev

@@ -73,15 +73,17 @@ def test_a_recording_waits_for_its_cue(tmp_path: Path) -> None:
         {"k": "start", "at": 0, "seq": 100},
         {"k": "line", "t": 5, "seq": 103, "package": "a", "rev": 4, "gone": False},
         {"k": "copy", "t": 9, "package": "a", "doc": document("a", 4, {})},
-        {"k": "line", "t": 70, "seq": 106, "package": "b", "rev": 2, "gone": False},
+        {"k": "line", "t": 70, "seq": 106, "package": "a", "rev": 5, "gone": False},
+        {"k": "copy", "t": 80, "package": "a", "doc": document("a", 5, {})},
     ]
     tape.write_bytes(gzip.compress(b"\n".join(map(orjson.dumps, lines))))
     npm = Recorded(tape, clock)
     assert (npm.head(), npm.page(100, 10).updates) == (100, [])
     assert npm.play(60) == 60
     clock.sleep(100)
-    assert [u.package for u in npm.page(100, 10).updates] == ["a"]  # the rest is not played
-    assert npm.document("a").status == 200
+    # The rest is not played, and its documents do not come out either.
+    assert [(u.package, u.rev) for u in npm.page(100, 10).updates] == [("a", 4)]
+    assert orjson.loads(npm.document("a").body)["_rev"].startswith("4-")
 
 
 # The judge
