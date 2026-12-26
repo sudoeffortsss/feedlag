@@ -5,12 +5,14 @@ Without this, a green unit test would only say that the code agrees with our own
 
 from __future__ import annotations
 
+import gzip
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+import orjson
 import pytest
 
 from feedlag.adapters import aws as real
@@ -471,3 +473,41 @@ def test_only_the_pages_since_a_moment(raw: Raw) -> None:
         raw.keep_page([up(f"p{n}", 5, NOW + n * 3600)])
     kept = [u.package for page in raw.pages(NOW + 3 * 3600) for u in page]
     assert kept == ["p3", "p4"]
+
+
+def test_every_record_is_an_object_of_its_own(aws: Any, name: str) -> None:
+    """Nothing in the pipeline reads these back. They are there to run it all again one day."""
+    real.make_tables(aws("sqs"), aws("dynamodb"), aws("s3"), name)
+    raw = real.S3Raw(aws("s3"), name)
+    for rev in (9, 10):
+        raw.keep_record(up("@scope/b", rev), {**rec(rev), "_id": "@scope/b"})
+    kept = aws("s3").list_objects_v2(Bucket=name, Prefix="records/")["Contents"]
+    keys = [x["Key"] for x in kept]
+    assert keys == [f"records/%40scope%2Fb/{n:08d}.json.gz" for n in (9, 10)]  # and in order
+    body = aws("s3").get_object(Bucket=name, Key=keys[1])["Body"].read()
+    assert orjson.loads(gzip.decompress(body))["rev"] == 10
+
+
+def test_a_change_that_fails_half_way_leaves_nothing_behind(tmp_path: Path) -> None:
+    queue = DiskQueue(tmp_path)
+
+    def half() -> None:
+        with queue._file.change() as db:
+            db.execute("INSERT INTO messages (visible_at, times_out, body) VALUES (0, 0, '{}')")
+            raise KeyError("something else went wrong")
+
+    with pytest.raises(KeyError):
+        half()
+    assert queue.counts().ready == 0
+    queue.put([up()], 0)
+    assert queue.counts().ready == 1
+
+
+def test_a_folder_does_not_forget_when_the_power_goes(tmp_path: Path) -> None:
+    """No test can pull the plug, but one can see that SQLite was told to wait for the disk."""
+    DiskRaw(tmp_path)
+    for store in (DiskQueue(tmp_path), DiskLedger(tmp_path), DiskRaw(tmp_path)):
+        said = [
+            store._file.read(f"PRAGMA {x}") for x in ("journal_mode", "synchronous", "fullfsync")
+        ]
+        assert said == [[("wal",)], [(2,)], [(1,)]]
