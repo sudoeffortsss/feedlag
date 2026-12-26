@@ -36,6 +36,9 @@ jobs:
           docker run --detach --network host mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c --bind_ip_all
           PYTHONPATH=src:. .venv/bin/python infra/aws/stand_ins.py "$here" > settings.json 2> log.txt &
           for _ in {1..60}; do [ -s settings.json ] && break; sleep 1; done
+          # A database that ended right away would only be missed much later, and not by name.
+          timeout 60 bash -c "until (: < /dev/tcp/$here/27017) 2> /dev/null; do sleep 1; done" ||
+            { docker logs "$(docker ps --all --quiet)" | tail -5; exit 1; }
           secret() { aws ssm put-parameter --type SecureString --name "/feedlag/$1" --value "$2"; }
           secret mongo-uri "mongodb://$here:27017/?directConnection=true"
           secret people-key "$(openssl rand -hex 32)"
