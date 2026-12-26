@@ -13,9 +13,9 @@ spare ones that AWS may take back at any moment, so this happens.
 | `prometheus.yaml` | the numbers and the alarms | it asks Kubernetes which pods exist, so a replaced worker needs no new settings |
 | `put.sh` | puts all of it on a cluster | never changes which version runs; `release/roll.py` does that for all programs together, one worker first |
 
-A machine that stops answering is given up after about 70 seconds: 40 to 50 until Kubernetes notices,
-and then the 30 in these files instead of the usual five minutes. The updates its worker had in its
-hands come back from the queue by themselves.
+When a machine stops answering, its worker is started somewhere else after about 80 seconds: 50 until
+Kubernetes calls the machine unreachable (its default), and then the 30 in these files, where the
+default is 300. The updates the worker had in its hands come back from the queue by themselves.
 
 ## Putting it on a cluster
 
