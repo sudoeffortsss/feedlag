@@ -5,6 +5,8 @@ use a worker that is known to lose updates, and expect to hear about it.
 from __future__ import annotations
 
 import gzip
+import queue
+import random
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -14,13 +16,14 @@ from typing import Any
 import orjson
 import pytest
 
-from feedlag.adapters.memory import JumpClock
+from feedlag.adapters.memory import JumpClock, MemoryLedger
 from feedlag.adapters.npm import PublicNpm
 from feedlag.core.people import People
 from feedlag.onebox import OneBox
-from feedlag.ports import State
+from feedlag.ports import Page, Position, State, Update
 from tests.fakes.npm import DAY, FakeNpm, document, manifest, unpublished
 
+from . import breaks
 from .breaks import DRILLS
 from .drill import run
 from .judge import Verdict, judge
@@ -161,6 +164,37 @@ def test_a_change_named_twice_is_noticed() -> None:
     changes = world.records.packages[package]["changes"]
     changes.append(changes[-1])
     assert verdict(world).wrong == [package]
+
+
+# The full disk has a check of its own: did the poller move on without having kept what it read?
+
+
+@pytest.mark.parametrize("keeps", [True, False])
+def test_a_poller_that_leaves_an_update_behind_is_noticed(
+    keeps: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger, pages = MemoryLedger(), queue.SimpleQueue[tuple[int, Page]]()
+    ledger.position = Position(1_000, START)
+    (tmp_path / "full").touch()
+
+    def meanwhile(_: Path) -> None:
+        update = Update("a", 1, 1_003, False, START)
+        pages.put((1_000, Page([update], 1_005)))
+        if keeps:
+            ledger.announce(update, START)
+        ledger.position = Position(1_005, START)
+
+    monkeypatch.setattr(breaks, "fill_up", meanwhile)
+    stage: Any = SimpleNamespace(
+        ledger=ledger,
+        npm=SimpleNamespace(pages=pages),
+        home=tmp_path,
+        setup=Setup(),
+        someone_busy=lambda _: None,
+        held=list,
+    )
+    hit = breaks.fill_disk(stage, random.Random(1), 0.1)
+    assert hit.note == ("" if keeps else "the poller went past 1 updates it had not kept")
 
 
 # Whole drills, with real processes and real signals, twenty times as fast
