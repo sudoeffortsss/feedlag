@@ -1,0 +1,125 @@
+// What the scheduler and the programs around it say to each other. The C++ and the Python code are
+// both generated from this file.
+//
+// Times are always lengths, never moments: two computers do not have to agree on what time it is.
+
+syntax = "proto3";
+
+package feedlag.scheduler.v1;
+
+service Scheduler {
+  // Hand in work. The answer comes after it is on disk, so an answer is a promise.
+  rpc Submit(SubmitRequest) returns (SubmitReply);
+
+  // One worker, open for as long as it runs. Jobs are pushed to it when they are due.
+  rpc Work(stream FromWorker) returns (stream ToWorker);
+
+  // What is going on right now.
+  rpc Look(LookRequest) returns (LookReply);
+}
+
+message Update {
+  string package = 1;
+  int64 rev = 2;
+  int64 seq = 3;
+  bool deleted = 4;
+  double seen_at = 5;
+}
+
+message SubmitRequest {
+  repeated Update updates = 1;
+  int64 wait_ms = 2;  // do not hand these out before this much time has passed
+}
+
+message SubmitReply {
+  int64 added = 1;  // the rest were here already, so handing in the same thing twice is fine
+}
+
+// From a worker. Whatever it says also counts as a sign of life.
+message FromWorker {
+  oneof say {
+    Hello hello = 1;  // always the first thing, and only then
+    Beat beat = 2;    // still here, nothing else to say
+    Want want = 3;
+    Done done = 4;
+    Later later = 5;
+    SlowDown slow_down = 6;
+  }
+}
+
+message Hello {
+  string name = 1;              // for people to read, nothing depends on it
+  repeated uint64 holding = 2;  // tickets it still has from an earlier connection
+}
+
+message Beat {}
+
+message Want {
+  int32 more = 1;  // free hands. Each one is good for one job
+}
+
+message Done {
+  uint64 ticket = 1;
+}
+
+message Later {
+  uint64 ticket = 1;
+  int64 wait_ms = 2;
+}
+
+// npm asked for a break. From a worker: we were told so. To a worker: ask nothing until it is over.
+message SlowDown {
+  int64 wait_ms = 1;
+}
+
+message ToWorker {
+  oneof say {
+    Welcome welcome = 1;
+    Jobs jobs = 2;
+    Answer answer = 3;
+    SlowDown slow_down = 4;
+    Beat beat = 5;  // back for every beat, so a worker notices when the scheduler is gone
+  }
+}
+
+message Welcome {
+  int64 silence_ms = 1;      // say something more often than this, or lose the jobs
+  repeated uint64 lost = 2;  // tickets it said it had, which are no longer its own
+}
+
+message Jobs {
+  repeated Job jobs = 1;
+}
+
+message Job {
+  uint64 ticket = 1;
+  Update update = 2;
+}
+
+// To Done and Later. Not accepted means the ticket is an old one: the job went to someone else.
+message Answer {
+  uint64 ticket = 1;
+  bool accepted = 2;
+}
+
+message LookRequest {}
+
+message LookReply {
+  int64 ready = 1;    // due, and nobody has them yet
+  int64 waiting = 2;  // not due yet
+  repeated Worker workers = 3;
+  int64 paused_ms = 4;  // how much longer nobody may ask npm
+}
+
+message Worker {
+  string name = 1;
+  int64 quiet_ms = 2;  // since it last said anything
+  repeated Held holding = 3;
+}
+
+message Held {
+  uint64 ticket = 1;
+  string package = 2;
+  int64 rev = 3;
+  int64 held_ms = 4;
+}

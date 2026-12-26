@@ -17,17 +17,35 @@ if(CHECKER)
 endif()
 
 find_package(Threads REQUIRED)
-find_package(absl REQUIRED CONFIG)
+find_package(gRPC REQUIRED CONFIG)  # brings protobuf and absl
 
 # Our own warnings, on our own code only.
 add_library(strict INTERFACE)
 target_compile_options(strict INTERFACE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror)
 
-# Everything there is so far. No network yet.
+# Everything except the network.
 add_library(core src/change.cc src/table.cc src/journal.cc src/loop.cc)
 target_include_directories(core PUBLIC src)
 target_link_libraries(core PUBLIC absl::btree absl::flat_hash_set absl::hash Threads::Threads
                            PRIVATE absl::crc32c strict)
+
+# The messages, generated from the .proto file.
+set(API ${CMAKE_CURRENT_BINARY_DIR}/api)
+file(MAKE_DIRECTORY ${API})
+add_custom_command(
+  OUTPUT ${API}/scheduler.pb.cc ${API}/scheduler.pb.h ${API}/scheduler.grpc.pb.cc ${API}/scheduler.grpc.pb.h
+  COMMAND protobuf::protoc -I ${CMAKE_CURRENT_SOURCE_DIR}/proto --cpp_out=${API} --grpc_out=${API}
+          --plugin=protoc-gen-grpc=$<TARGET_FILE:gRPC::grpc_cpp_plugin> scheduler.proto
+  DEPENDS proto/scheduler.proto)
+add_library(api ${API}/scheduler.pb.cc ${API}/scheduler.grpc.pb.cc)
+target_include_directories(api SYSTEM PUBLIC ${API})
+target_link_libraries(api PUBLIC gRPC::grpc++)
+
+add_library(server src/server.cc)
+target_link_libraries(server PUBLIC core api PRIVATE strict)
+
+add_executable(scheduler src/main.cc)
+target_link_libraries(scheduler PRIVATE server absl::flags absl::flags_parse absl::flags_usage strict)
 
 # Always this exact copy, never one that happens to be installed on the machine.
 include(FetchContent)
