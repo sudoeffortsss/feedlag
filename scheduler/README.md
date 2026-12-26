@@ -146,7 +146,8 @@ last one, four of the sixteen failed at first. The checker asked another program
 function it had a question about, and the scheduler stood still meanwhile, for up to six seconds.
 [`thread_checker.cc`](tests/thread_checker.cc) tells it to look for itself.
 
-So far all of this has only been run on a Mac.
+The drills and all the numbers are from a Mac. The tests have also passed on a small Linux with an ARM
+processor. One of the 57 is about how a Mac saves to its disk, and is left out there.
 
 **The power cuts are simulated. Nothing was unplugged.** The tests check that the disk is asked to save
 after every write, and that the program stops when that fails. Whether the disk then really has
