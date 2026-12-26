@@ -61,6 +61,8 @@ removed version. Here they stay.
 
 ## How do you know nothing is lost?
 
+The commands need the development tools: `make env && . .venv/bin/activate`.
+
 | What was tried | Result | Try it yourself |
 |---|---|---|
 | Half a minute of real traffic, in which many packages that belong together came out at once: each update handled the moment it is heard | 29 of 74 wrong | `python -m tools.right_away release/tapes/2026-12-25-74-updates.jsonl.gz` |
