@@ -6,13 +6,14 @@ The tests, the demo and the drills all start them through here.
 from __future__ import annotations
 
 import os
+import shlex
 import signal
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
-BINARY = os.environ.get("SCHEDULER", str(ROOT / "scheduler/build/plain/scheduler"))
+COMMAND = shlex.split(os.environ.get("SCHEDULER", str(ROOT / "scheduler/build/plain/scheduler")))
 
 
 class Process:
@@ -54,7 +55,7 @@ class Scheduler(Process):
         return f"127.0.0.1:{self.port}"
 
     def start(self) -> None:
-        self.command = [BINARY, f"--listen={self.address}", f"--journal={self.journal}"]
+        self.command = [*COMMAND, f"--listen={self.address}", f"--journal={self.journal}"]
         self.command += self.flags
         super().start()
         assert self.process.stdout is not None
