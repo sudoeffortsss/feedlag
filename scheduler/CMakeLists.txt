@@ -23,10 +23,10 @@ add_library(strict INTERFACE)
 target_compile_options(strict INTERFACE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror)
 
 # Everything there is so far. No network yet.
-add_library(core src/change.cc src/table.cc)
+add_library(core src/change.cc src/table.cc src/journal.cc)
 target_include_directories(core PUBLIC src)
 target_link_libraries(core PUBLIC absl::btree absl::flat_hash_set absl::hash
-                           PRIVATE strict)
+                           PRIVATE absl::crc32c strict)
 
 # Always this exact copy, never one that happens to be installed on the machine.
 include(FetchContent)
@@ -48,3 +48,4 @@ function(add_checks name)
 endfunction()
 
 add_checks(table_test core)
+add_checks(journal_test core)
