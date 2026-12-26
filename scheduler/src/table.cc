@@ -225,7 +225,6 @@ void Table::wake(Ms now) {
   // Whoever had a job before we went down gets the usual ten seconds to come back and say so.
   if (!held_.empty()) workers_[kBeforeRestart] = {.name = "from before", .heard = now};
   last_tick_ = now;
-  free_at_ = now;  // nothing to catch up on, or every restart would be a burst
 
   // The time of the start in front, a counter behind. The counter would have to pass four million
   // a millisecond to reach the next start's numbers. Not even a scheduler that has lost its journal

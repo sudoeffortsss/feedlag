@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -239,11 +240,23 @@ TEST(Table, NeverMoreThanSoManyASecond) {
   Desk desk({.gap = 200});  // five a second
   const WorkerId w = desk.hire(1'000);
   for (int n = 0; n < 500; ++n) desk.table.put(up("p" + std::to_string(n)), 0, desk.now);
-  EXPECT_EQ(desk.look().out.size(), 1U) << "a full table is no reason for a burst";
-  for (int second = 0; second < 20; ++second) EXPECT_EQ(desk.pass(1'000, {w}).out.size(), 5U);
+  std::vector<std::size_t> ticks;  // how many went out in each tenth of a second
+  const auto watch = [&](Ms ms) {
+    for (const Ms end = desk.now + ms; desk.now < end;) {
+      ticks.push_back(desk.pass(100, {w}).out.size());
+    }
+    return std::accumulate(ticks.begin(), ticks.end(), std::size_t{0});
+  };
+  const std::size_t before = watch(10'000);
+  EXPECT_TRUE(before == 50 || before == 51) << before;
   desk.table.pause(30'000, desk.now);
-  desk.pass(30'000, {w});
-  EXPECT_LE(desk.pass(1'000, {w}).out.size(), 6U) << "and neither is a break";
+  EXPECT_EQ(watch(29'900), before);
+  const std::size_t after = watch(10'100) - before;
+  EXPECT_TRUE(after == 50 || after == 51) << after;
+  for (auto second = ticks.begin(); second + 10 <= ticks.end(); ++second) {
+    ASSERT_LE(std::accumulate(second, second + 10, std::size_t{0}), 6U)
+        << "neither a full table nor the end of a break is a reason for a burst";
+  }
 }
 
 TEST(Table, AnAbsurdWaitIsCutToAYear) {
