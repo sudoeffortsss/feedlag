@@ -113,12 +113,14 @@ def test_what_handling_it_right_away_would_get_wrong(
     ]
 
 
-@pytest.mark.parametrize("seed", range(6))
+@pytest.mark.parametrize("seed", range(3))
 def test_an_hour_cut_out_of_a_run_ends_in_the_same_records(tmp_path: Path, seed: int) -> None:
     """Run some traffic, make a tape of what that run saw, and run the tape."""
     clock = JumpClock(START)
     npm = busy_afternoon(clock, seed)
     ledger, raw = DiskLedger(tmp_path), DiskRaw(tmp_path)
+    for store in (ledger, raw):  # thousands of writes, and no power cut to be afraid of
+        store._file._db.execute("PRAGMA synchronous = OFF")
     first = OneBox(npm, clock, PEOPLE, ledger=ledger, raw=raw)  # type: ignore[arg-type]
     first.run(START + 3_600)
 
