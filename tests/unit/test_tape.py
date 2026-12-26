@@ -11,7 +11,7 @@ import pytest
 from feedlag.adapters.memory import JumpClock
 from feedlag.ports import Page, Reply, Update
 from tests.fakes.npm import DAY, FakeNpm, document, manifest
-from tools import tape
+from tools import right_away, tape
 
 START = 1_800_000_000.0
 
@@ -79,3 +79,31 @@ def test_playing_a_tape_gives_back_what_was_recorded(tmp_path: Path) -> None:
     assert at(12)[0].updates == [Update("p", 5, 103, False, START + 12)]
     assert orjson.loads(at(20)[1].body) == doc
     assert at(41)[1] == Reply(404)
+
+
+def test_what_handling_it_right_away_would_get_wrong(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def doc(name: str, rev: int) -> dict[str, Any]:
+        return document(name, rev, {"1.0.0": (DAY, manifest())})
+
+    lines: list[dict[str, Any]] = [{"k": "start", "at": START, "seq": 100}]
+    lines.append({"k": "line", "t": 5, "seq": 99, "package": "before", "rev": 5, "gone": 0})
+    for n, (name, rev) in enumerate([("ready", 5), ("behind", 5), ("new", 3)]):
+        lines.append({"k": "line", "t": 5, "seq": 103 + n, "package": name, "rev": rev, "gone": 0})
+    lines += [
+        {"k": "copy", "t": 6, "package": "ready", "doc": doc("ready", 5)},
+        {"k": "copy", "t": 6, "package": "behind", "doc": doc("behind", 4)},
+        {"k": "copy", "t": 12, "package": "behind", "doc": doc("behind", 5)},
+        {"k": "copy", "t": 6, "package": "new", "doc": None},
+        {"k": "copy", "t": 90, "package": "new", "doc": doc("new", 3)},
+    ]
+    path = tmp_path / "t.gz"
+    path.write_bytes(gzip.compress(b"\n".join(orjson.dumps(x) for x in lines)))
+    assert right_away.main(path) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "handled right away: 2 of 3 wrong",
+        "     1 stored the copy from before the update",
+        "     1 npm said 404, so nothing was stored",
+        "through the pipeline: 0 of 3 wrong, 4 questions to npm",
+    ]
