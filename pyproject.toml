@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-scheduler = ["grpcio>=1.76", "protobuf>=6.33"]
+scheduler = ["grpcio>=1.76", "protobuf>=7.37"]
 dev = [
   "boto3-stubs[dynamodb,s3,sqs]",
   "hypothesis",
