@@ -9,6 +9,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from statistics import median
 
+from feedlag.ports import State
+
 from .breaks import Drill
 from .judge import judge
 from .npm_server import NpmServer
@@ -106,6 +108,8 @@ def _run(
     counted = Counter(hit.note for hit in hits if hit.note)
     notes = [f"{n} of {times} times {note}" if times > 1 else note for note, n in counted.items()]
     notes += [f"{refused} questions refused"] if refused else []
+    why = Counter(e.reason for e in verdict.entries if e.state is State.PARKED)
+    notes += [f"{n} set aside because {reason}" for reason, n in why.items()]
     return Result(
         at=hits[0].at,
         what=what,
