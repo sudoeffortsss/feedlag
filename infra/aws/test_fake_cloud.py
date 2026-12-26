@@ -292,6 +292,32 @@ def test_every_file_arrives_in_one_piece(cloud: Cloud) -> None:
     assert needed <= files.keys()
 
 
+def test_a_new_main_machine_keeps_the_word_for_joining(cloud: Cloud, tmp_path: Path) -> None:
+    """Workers that start at the same moment may have read it already."""
+    text = start_scripts(cloud)["main"]
+    piece = text[text.index("secret() {") : text.index("cat > /etc/systemd/system/k3s.service")]
+    script, store, aws = tmp_path / "piece.sh", tmp_path / "store", tmp_path / "aws"
+    aws.write_text(
+        f"""#!/bin/bash
+if [ "$2" = get-parameter ]; then exec cat {store}; fi
+word="${{!#}}"
+cp "${{word#file://}}" {store}
+"""
+    )
+    aws.chmod(0o755)
+
+    def begin(machine: str) -> str:
+        home = tmp_path / machine
+        script.write_text("set -euo pipefail\n" + piece.replace("/etc/feedlag", str(home)))
+        env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+        subprocess.run(["bash", str(script)], env=env, check=True, capture_output=True)
+        return (home / "join-word").read_text().strip()
+
+    word = begin("first")
+    assert len(word) > 30
+    assert begin("second") == store.read_text() == word
+
+
 def test_a_machine_is_taken_off_the_list_when_it_was_silent_twice(tmp_path: Path) -> None:
     kubectl = tmp_path / "kubectl"
     kubectl.write_text(

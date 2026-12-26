@@ -42,15 +42,9 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
-Type=notify
 ExecStart=/usr/local/bin/k3s server --token-file /etc/feedlag/join-word --secrets-encryption \
-  --disable traefik --disable servicelb
-KillMode=process
-Delegate=yes
-LimitNOFILE=1048576
-TasksMax=infinity
-Restart=always
-RestartSec=5
+  --disable traefik --disable servicelb --disable metrics-server
+${service}
 
 [Install]
 WantedBy=multi-user.target

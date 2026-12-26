@@ -22,15 +22,9 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
-Type=notify
 ExecStart=/usr/local/bin/k3s agent --server https://${main}:6443 \
   --token-file /etc/feedlag/join-word --with-node-id
-KillMode=process
-Delegate=yes
-LimitNOFILE=1048576
-TasksMax=infinity
-Restart=always
-RestartSec=5
+${service}
 
 [Install]
 WantedBy=multi-user.target

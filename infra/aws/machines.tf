@@ -69,6 +69,24 @@ locals {
     region       = var.region
     k3s_version  = "v1.37.4+k3s1"
     k3s_checksum = "01b36617b995c4f796072a711c52eb82631cb7340e0de07884b80ff6125118f0" # arm64
+
+    # The same as in k3s' own installer. The 0 matters: a small machine may need longer than the 90
+    # seconds after which systemd would end it and begin again.
+    service = trimspace(<<-END
+      Type=notify
+      TimeoutStartSec=0
+      ExecStartPre=-/sbin/modprobe br_netfilter
+      ExecStartPre=-/sbin/modprobe overlay
+      KillMode=process
+      Delegate=yes
+      LimitNOFILE=1048576
+      LimitNPROC=infinity
+      LimitCORE=infinity
+      TasksMax=infinity
+      Restart=always
+      RestartSec=5s
+    END
+    )
   }
 }
 
