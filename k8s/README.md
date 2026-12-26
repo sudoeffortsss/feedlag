@@ -24,7 +24,7 @@ reacts, and starts another one.
 
 ```bash
 kubectl create namespace feedlag
-kubectl -n feedlag create configmap feedlag --from-env-file=settings.env   # the four below
+kubectl -n feedlag create configmap feedlag --from-env-file=settings.env
 kubectl -n feedlag create secret generic feedlag --from-env-file=secrets.env
 k8s/put.sh ghcr.io/OWNER/feedlag@sha256:...
 ```

@@ -52,10 +52,12 @@ You need `tofu`, the `aws` command with a login, and a MongoDB address.
 
    ```sh
    cd infra/aws
-   ./pack-outside.sh   # puts the small function into one file
+   ./pack-outside.sh
    tofu init -backend-config=path=$HOME/.feedlag-aws/terraform.tfstate
    tofu apply -var-file=$HOME/.feedlag-aws/feedlag.tfvars
    ```
+
+   `pack-outside.sh` puts the small function into one file.
 
 4. AWS asks `alert_email` whether it wants the alarms. Click the link in that mail and the button on
    the page it opens, then ring one on purpose and see whether it arrives. Only a change sends a mail,
@@ -88,13 +90,18 @@ needs `sudo` and its full name. The status page is not on the internet either. A
 there, and bring it to your own machine through the same kind of session:
 
 ```sh
-sudo /usr/local/bin/kubectl -n feedlag get service status -o jsonpath='{.spec.clusterIP}'  # there
-aws ssm start-session --target "$(tofu output -raw main_machine)" \
-  --document-name AWS-StartPortForwardingSessionToRemoteHost \
-  --parameters host=10.43.1.2,portNumber=80,localPortNumber=8080          # on yours
+sudo /usr/local/bin/kubectl -n feedlag get service status -o jsonpath='{.spec.clusterIP}'
 ```
 
-Then it is at http://localhost:8080.
+Then on yours, with the address you got:
+
+```sh
+aws ssm start-session --target "$(tofu output -raw main_machine)" \
+  --document-name AWS-StartPortForwardingSessionToRemoteHost \
+  --parameters host=10.43.1.2,portNumber=80,localPortNumber=8080
+```
+
+It is at http://localhost:8080 now.
 
 ## Release from GitHub
 
@@ -250,10 +257,15 @@ this has been on a real account yet.
 - The files in `k8s/`, `monitor/` and `release/roll.py` go to the main machine once, when it is new.
   To bring newer ones, replace it. A new main machine starts with the `image` in your settings, so
   first write the version there that is running now. Otherwise everything goes back to the first
-  one, without a word:
+  one, without a word. The main machine says which one it is:
 
   ```sh
-  sudo /usr/local/bin/kubectl -n feedlag get deployment worker -o jsonpath='{..image}'  # there
+  sudo /usr/local/bin/kubectl -n feedlag get deployment worker -o jsonpath='{..image}'
+  ```
+
+  And then on your own machine:
+
+  ```sh
   tofu apply -replace=aws_instance.main -var-file=$HOME/.feedlag-aws/feedlag.tfvars
   gh variable set MAIN_MACHINE --body "$(tofu output -raw main_machine)"
   ```

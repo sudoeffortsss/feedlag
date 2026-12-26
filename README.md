@@ -59,11 +59,14 @@ npm, at most twice a second. Ctrl-C stops it, and the next start goes on from th
 
 ```sh
 source ~/.feedlag/env
-.venv/bin/feedlag check            # ask npm again, compare, exit with 1 if something is lost
-.venv/bin/feedlag story left-pad   # every step of every update of one package
-.venv/bin/feedlag kept left-pad    # what it looked like each time we asked
+.venv/bin/feedlag check
+.venv/bin/feedlag story left-pad
+.venv/bin/feedlag kept left-pad
 .venv/bin/feedlag --help
 ```
+
+`check` asks npm again, compares, and exits with 1 if something is lost. `story` prints every step of
+every update of one package, and `kept` what the package looked like each time we asked.
 
 ## How it works
 

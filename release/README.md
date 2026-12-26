@@ -29,10 +29,11 @@ the way back down with it.
 **When the new version is there to end an alarm**, it would never get past it. So name the alarm:
 
 ```sh
-gh workflow run release -f despite=WorkersFail   # several with a space between them
+gh workflow run release -f despite=WorkersFail
 ```
 
-This one then counts for nothing, at the start and on the way. Any other still stops the release or
+Several go in quotes, with a space between them: `-f despite="WorkersFail UpdatesOverdue"`. What is
+named counts for nothing then, at the start and on the way. Any other still stops the release or
 takes it back. There is no way to leave out all of them. The alarm about too many questions to npm
 never counts: another version cannot take back what we asked last week.
 

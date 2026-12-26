@@ -19,9 +19,11 @@ On a Mac: `brew install cmake ninja grpc`. The tests that start real processes a
 so.
 
 ```sh
-scheduler/check.sh plain                             # build it and run every test
+scheduler/check.sh plain
 scheduler/build/plain/scheduler --journal=/tmp/jobs --listen=127.0.0.1:7070 --per_second=2
 ```
+
+The first line builds it and runs every test, the second one starts it.
 
 Then start the pipeline with `FEEDLAG_QUEUE_URL=scheduler://127.0.0.1:7070`.
 
