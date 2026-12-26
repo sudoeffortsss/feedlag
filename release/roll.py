@@ -11,6 +11,12 @@ This file needs nothing but Python 3.9. It is installed on the machine and is no
 it replaces: a broken release must not take the way back down with it.
 
     roll.py ghcr.io/owner/feedlag@sha256:0123...
+
+It does not start while an alarm is ringing. If the new version is there to end it, say which one:
+
+    roll.py --despite "WorkersFail UpdatesOverdue" ghcr.io/owner/feedlag@sha256:0123...
+
+Those two count for nothing then. Any other one still takes everything back.
 """
 
 from __future__ import annotations
@@ -24,7 +30,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Any, NoReturn, Protocol, TypeVar
 
@@ -126,9 +132,14 @@ class NeedsAPerson(Exception):
 
 
 def roll(
-    fleet: Fleet, numbers: Numbers, clock: Clock, new: str, say: Callable[[str], None] = print
+    fleet: Fleet,
+    numbers: Numbers,
+    clock: Clock,
+    new: str,
+    say: Callable[[str], None] = print,
+    despite: Collection[str] = (),
 ) -> tuple[str, str]:
-    """Returns how it ended, and why."""
+    """Returns how it ended, and why. `despite` names alarms that a person knows about."""
 
     def patiently(what: str, ask: Callable[[], T]) -> T:
         for attempt in range(1, ASKS):
@@ -144,9 +155,10 @@ def roll(
 
     def ringing() -> list[str]:
         try:
-            return patiently("asking for alarms", numbers.ringing)
+            heard = patiently("asking for alarms", numbers.ringing)
         except OSError:
             return ["nobody answers when we ask for alarms"]  # not knowing is not all quiet
+        return [name for name in heard if name not in despite]
 
     def done_by(pod: str) -> float:
         return patiently("counting its work", lambda: numbers.done_by(pod))
@@ -206,6 +218,8 @@ def roll(
         return NOT_STARTED, "already in trouble: " + ", ".join(heard)
 
     old = now.image
+    if despite:
+        say(f"paying no attention to {', '.join(despite)}")
     try:
         say(f"one worker moves from {old} to {new}")
         try:
@@ -405,6 +419,7 @@ def main() -> int:
     )
     cli.add_argument("image")
     cli.add_argument("--prometheus", default="http://prometheus.feedlag:9090")
+    cli.add_argument("--despite", default="", help="alarms to leave out, with a space between them")
     given = cli.parse_args()
     signal.signal(signal.SIGTERM, stop)
 
@@ -412,7 +427,12 @@ def main() -> int:
         print(time.strftime("%H:%M:%S"), line, flush=True)
 
     end, why = roll(
-        Kubernetes(run_kubectl), Prometheus(given.prometheus), WallClock(), given.image, say
+        Kubernetes(run_kubectl),
+        Prometheus(given.prometheus),
+        WallClock(),
+        given.image,
+        say,
+        given.despite.split(),
     )
     say(f"{end}: {why}")
     return 0 if end == DONE else 1

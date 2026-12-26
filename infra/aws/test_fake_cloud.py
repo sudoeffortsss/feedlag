@@ -315,6 +315,19 @@ def test_the_release_role_can_ask_for_one_thing(cloud: Cloud) -> None:
     ]
 
 
+def test_what_a_release_may_say(cloud: Cloud) -> None:
+    """A version by its fingerprint and the names of alarms. Nothing a shell could take for more."""
+    document = cloud.client("ssm").get_document(Name="feedlag-roll")
+    asked = json.loads(document["Content"])["parameters"]
+    fine = {"image": f"ghcr.io/someone/feedlag@sha256:{'a' * 64}", "despite": "WorkersFail NotRead"}
+    assert asked.keys() == fine.keys()
+    assert re.search(asked["despite"]["allowedPattern"], asked["despite"]["default"])
+    for name, value in fine.items():
+        assert re.search(asked[name]["allowedPattern"], value)
+        for more in ("'; id #", "$(id)", "`id`", "\nid"):
+            assert not re.search(asked[name]["allowedPattern"], value + more)
+
+
 def start_scripts(cloud: Cloud) -> dict[str, str]:
     ec2 = cloud.client("ec2")
     main = ec2.describe_instance_attribute(

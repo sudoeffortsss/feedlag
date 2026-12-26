@@ -16,6 +16,12 @@ resource "aws_ssm_document" "roll" {
         description    = "The version, by its fingerprint"
         allowedPattern = "^ghcr\\.io/[a-z0-9-]+/${var.name}@sha256:[0-9a-f]{64}$"
       }
+      despite = {
+        type           = "String"
+        description    = "Alarms that this version is there to end, with a space between them"
+        default        = ""
+        allowedPattern = "^[A-Za-z ]*$"
+      }
     }
     mainSteps = [{
       name   = "roll"
@@ -29,7 +35,7 @@ resource "aws_ssm_document" "roll" {
           "exec 9> /run/feedlag-roll.lock",
           "flock --nonblock 9 || { echo 'another release is under way' >&2; exit 1; }",
           "prometheus=$(kubectl -n feedlag get service prometheus -o jsonpath='{.spec.clusterIP}')",
-          "python3 /opt/feedlag/release/roll.py --prometheus \"http://$prometheus:9090\" '{{ image }}'",
+          "python3 /opt/feedlag/release/roll.py --prometheus \"http://$prometheus:9090\" --despite '{{ despite }}' '{{ image }}'",
         ]
       }
     }]

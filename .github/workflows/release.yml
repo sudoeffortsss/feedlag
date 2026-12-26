@@ -5,6 +5,8 @@ name: release
 
 on:
   workflow_dispatch:
+    inputs:
+      despite: {description: "alarms that this version is there to end, with a space between them"}
 
 permissions: {}
 
@@ -61,10 +63,16 @@ jobs:
         with:
           role-to-assume: ${{ vars.RELEASE_ROLE }}
           aws-region: us-east-1
+      # Alarms are only mentioned if somebody named one: a machine that was built before this field
+      # existed would refuse the whole release.
       - id: ask
+        env:
+          DESPITE: ${{ inputs.despite }}
         run: |
+          say=$(jq --null-input --arg image "$IMAGE" --arg despite "$DESPITE" \
+            '{image: [$image]} + if $despite == "" then {} else {despite: [$despite]} end')
           echo "command=$(aws ssm send-command --document-name feedlag-roll --instance-ids "$MACHINE" \
-            --parameters "image=$IMAGE" --query Command.CommandId --output text)" >> "$GITHUB_OUTPUT"
+            --parameters "$say" --query Command.CommandId --output text)" >> "$GITHUB_OUTPUT"
       - name: Wait until it is over, and show what it said
         env:
           COMMAND: ${{ steps.ask.outputs.command }}

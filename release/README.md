@@ -19,12 +19,22 @@ the way back down with it.
 |---|---|
 | the new version does not start, or falls over | back to the old one, only one worker ever had it |
 | it runs but does nothing | the same. No alarm would tell, because the other workers do its share |
-| an alarm rings, or nobody answers when we ask | back |
+| an alarm rings, or nobody answers when we ask | back. If it was ringing before, nothing starts |
 | only the new poller is bad | everything goes back, the workers too |
 | one answer from Kubernetes gets lost | asked again, up to three times |
 | `roll.py` itself dies | Kubernetes stays at the one new worker for a day. The next run first goes back |
 | AWS takes a machine away in the last minutes | nothing. Two at once: back |
 | the old version does not come up either | it stops, and the release on GitHub ends red. A person is needed |
+
+**When the new version is there to end an alarm**, it would never get past it. So name the alarm:
+
+```sh
+gh workflow run release -f despite=WorkersFail   # several with a space between them
+```
+
+This one then counts for nothing, at the start and on the way. Any other still stops the release or
+takes it back. There is no way to leave out all of them. The alarm about too many questions to npm
+never counts: another version cannot take back what we asked last week.
 
 ## How it was tried
 

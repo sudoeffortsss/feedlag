@@ -9,18 +9,24 @@ from __future__ import annotations
 import copy
 import http.server
 import json
+import os
+import shutil
+import subprocess
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from release import roll as r
 
 OLD, NEW = "feedlag:1", "feedlag:2"
+RELEASE = Path(__file__).parents[1] / ".github/workflows/release.yml"
 
 
 class Killed(BaseException):
@@ -304,7 +310,10 @@ def cluster() -> Cluster:
 
 
 def go(
-    cluster: Cluster, bell: Bell | None = None, on: dict[str, Callable[[], None]] | None = None
+    cluster: Cluster,
+    bell: Bell | None = None,
+    on: dict[str, Callable[[], None]] | None = None,
+    despite: Collection[str] = (),
 ) -> tuple[str, str]:
     """`on` makes something happen the moment the script says these words."""
 
@@ -313,7 +322,8 @@ def go(
             if words in line:
                 happens()
 
-    return r.roll(r.Kubernetes(cluster.kubectl), bell or Bell(cluster), cluster.clock, NEW, hear)
+    fleet, numbers = r.Kubernetes(cluster.kubectl), bell or Bell(cluster)
+    return r.roll(fleet, numbers, cluster.clock, NEW, hear, despite)
 
 
 def test_a_good_version_ends_up_everywhere(cluster: Cluster) -> None:
@@ -450,6 +460,43 @@ def test_nothing_starts_while_an_alarm_is_ringing(cluster: Cluster) -> None:
     assert cluster.everything_on(OLD)
 
 
+@dataclass
+class Bells(Bell):
+    """Several alarms, each from some moment on."""
+
+    since: dict[str, float] = field(default_factory=dict)
+
+    def ringing(self) -> list[str]:
+        return [name for name, at in self.since.items() if self.cluster.clock.time >= at]
+
+
+def test_a_version_that_ends_an_alarm_can_get_out(cluster: Cluster) -> None:
+    """The alarm rings before it, and goes on ringing until every worker has the new version."""
+    ringing = Bells(cluster, since={"WorkersFail": 0, "UpdatesOverdue": 0})
+    assert go(cluster, ringing, despite=["UpdatesOverdue", "WorkersFail"])[0] == r.DONE
+    assert cluster.everything_on(NEW)
+
+
+def test_an_alarm_that_nobody_named_still_stops_it(cluster: Cluster) -> None:
+    ringing = Bells(cluster, since={"WorkersFail": 0, "UpdatesOverdue": 0})
+    end, why = go(cluster, ringing, despite=["WorkersFail"])
+    assert (end, why) == (r.NOT_STARTED, "already in trouble: UpdatesOverdue")
+    assert cluster.most_new == 0
+
+
+@pytest.mark.parametrize("ring", [5, 300, 700, 1000])
+def test_an_alarm_that_nobody_named_still_takes_it_back(cluster: Cluster, ring: float) -> None:
+    ringing = Bells(cluster, since={"WorkersFail": 0, "UpdatesOverdue": ring})
+    end, why = go(cluster, ringing, despite=["WorkersFail"])
+    assert (end, why) == (r.WENT_BACK, "alarm: UpdatesOverdue")
+    assert cluster.everything_on(OLD)
+
+
+def test_silence_cannot_be_left_out(cluster: Cluster) -> None:
+    """Naming an alarm is no reason to go on when nobody can say what is ringing."""
+    assert go(cluster, Bell(cluster, silent_from=0), despite=["WorkersFail"])[0] == r.NOT_STARTED
+
+
 def test_not_being_able_to_ask_counts_as_an_alarm(cluster: Cluster) -> None:
     end, why = go(cluster, Bell(cluster, silent_from=200))
     assert end == r.WENT_BACK
@@ -581,6 +628,26 @@ def test_killed_at_every_single_step(after: bool, ring: float) -> None:
 def test_killed_while_an_alarm_is_ringing(call: int, after: bool, wait: float, ring: float) -> None:
     """The two together: also dying on the way back, or while waiting for it."""
     comes_back_right(call, after, wait, ring)
+
+
+# What GitHub sends to the machine
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="GitHub's machines have jq")
+@pytest.mark.parametrize("despite", ["", "WorkersFail UpdatesOverdue"])
+def test_alarms_are_only_mentioned_if_somebody_named_them(despite: str) -> None:
+    """The step itself, up to where it would call AWS."""
+    steps = yaml.safe_load(RELEASE.read_text())["jobs"]["roll"]["steps"]
+    [ask] = [step["run"] for step in steps if step.get("id") == "ask"]
+    begin, end = ask.index("say=$("), ask.index("echo ")
+    done = subprocess.run(
+        ["bash", "-euc", ask[begin:end] + 'echo "$say"'],
+        env={"PATH": os.environ["PATH"], "IMAGE": NEW, "DESPITE": despite},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert json.loads(done.stdout) == {"image": [NEW]} | ({"despite": [despite]} if despite else {})
 
 
 # Prometheus
