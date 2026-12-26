@@ -8,6 +8,8 @@
 #include <zlib.h>
 
 #include <cerrno>
+#include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <utility>
@@ -165,10 +167,16 @@ void Journal::append(std::string_view bytes) {
 // If this fails there is no telling what is on the disk, and trying again can report a success
 // that is not one. So we stop, and the next start reads what is really there.
 void Journal::to_disk(int file) const {
+  const auto started = std::chrono::steady_clock::now();
 #ifdef F_FULLFSYNC
-  if (fcntl(file, F_FULLFSYNC) == 0) return;  // on a Mac, fsync alone stops at the drive's memory
+  // On a Mac, fsync alone stops at the drive's own memory. Not every disk can do this, though.
+  if (fcntl(file, F_FULLFSYNC) != 0)
 #endif
-  if (fsync(file) != 0) trouble("save");
+    if (fsync(file) != 0) trouble("save");
+
+  // Nobody gets an answer in the meantime, so whoever wonders why should find this.
+  const std::chrono::duration<double> took = std::chrono::steady_clock::now() - started;
+  if (took.count() > 1) std::fprintf(stderr, "scheduler: the disk took %.1f s\n", took.count());
 }
 
 // A new name in a folder is only safe once the folder itself is on disk.
