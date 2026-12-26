@@ -321,3 +321,12 @@ class DiskRaw:
         for (n,) in rows:
             [(body,)] = self._file.read("SELECT body FROM pages WHERE id = ?", n)
             yield [Update(**x) for x in orjson.loads(gzip.decompress(body))]
+
+    def kept(self, package: str | None = None) -> Iterable[Record]:
+        of = "" if package is None else "WHERE package = ?"
+        some = () if package is None else (package,)
+        for key in self._file.read(f"SELECT package, rev FROM records {of} ORDER BY rowid", *some):
+            # Not by the number of the row: that changes when a worker keeps the same record again.
+            one = "SELECT body FROM records WHERE package = ? AND rev = ?"
+            [(body,)] = self._file.read(one, *key)
+            yield orjson.loads(gzip.decompress(body))

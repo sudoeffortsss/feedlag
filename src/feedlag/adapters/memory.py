@@ -193,3 +193,6 @@ class MemoryRaw:
 
     def pages(self, since: float = 0.0) -> Iterable[list[Update]]:
         return (page for page in self.kept_pages if page[0].seen_at >= since)
+
+    def kept(self, package: str | None = None) -> Iterable[Record]:
+        return [r for (p, _), r in self.kept_records.items() if package in (None, p)]

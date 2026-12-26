@@ -267,6 +267,10 @@ class Raw(Protocol):
         """What was kept at `since` or later, by the hour."""
         ...
 
+    def kept(self, package: str | None = None) -> Iterable[Record]:
+        """Every record that was kept, of one package or of all."""
+        ...
+
 
 class Npm(Protocol):
     def head(self) -> int: ...

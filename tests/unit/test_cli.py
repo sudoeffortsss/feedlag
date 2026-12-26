@@ -11,12 +11,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import orjson
 import pytest
 from pymongo.errors import AutoReconnect, OperationFailure, ServerSelectionTimeoutError
 
 from feedlag import cli, local
-from feedlag.adapters.disk import DiskLedger, DiskQueue
+from feedlag.adapters.disk import DiskLedger, DiskQueue, DiskRaw
 from feedlag.config import Services, Settings
+from feedlag.core.record import taken_down
 from feedlag.ports import State, Update
 
 NOW = 1_800_000_000.0
@@ -56,6 +58,16 @@ def test_the_story_of_one_package(home: Path, capsys: pytest.CaptureFixture[str]
         "  2027-01-15 08:00:20Z    +20.0 s  missing: 404 but the feed does not say deleted",
         "  2027-01-15 08:01:20Z    +80.0 s  parked: missing 16 times",
     ]
+
+
+def test_what_was_kept_of_one_package(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    raw = DiskRaw(home)
+    for rev in (10, 9):  # a slow worker may be the last to write
+        raw.keep_record(STUCK, taken_down("left-pad", rev, int(NOW)))
+    raw.keep_record(STUCK, taken_down("right-pad", 3, int(NOW)))
+    assert cli.main(["kept", "left-pad"]) == 0
+    said = [orjson.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert said == [taken_down("left-pad", rev, int(NOW)) for rev in (9, 10)]
 
 
 def test_putting_one_back(home: Path, capsys: pytest.CaptureFixture[str]) -> None:

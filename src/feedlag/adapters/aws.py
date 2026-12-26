@@ -516,16 +516,29 @@ class S3Raw:
 
     def keep_record(self, update: Update, record: Record) -> None:
         # The revision is padded so that a plain listing comes back in order.
-        key = f"records/{quote(update.package, safe='')}/{record['rev']:08d}.json.gz"
+        key = f"{_folder(update.package)}{record['rev']:08d}.json.gz"
         self.client.put_object(Bucket=self.bucket, Key=key, Body=_pack_lines([record]))
 
     def pages(self, since: float = 0.0) -> Iterable[list[Update]]:
+        for lines in self._read("pages/", _hour(since)):
+            yield [Update(**line) for line in lines]
+
+    def kept(self, package: str | None = None) -> Iterable[Record]:
+        for lines in self._read("records/" if package is None else _folder(package)):
+            yield from lines
+
+    def _read(self, folder: str, after: str = "") -> Iterator[list[Any]]:
+        """What is in each file of a folder, one entry for each line."""
         for page in self.client.get_paginator("list_objects_v2").paginate(
-            Bucket=self.bucket, Prefix="pages/", StartAfter=_hour(since)
+            Bucket=self.bucket, Prefix=folder, StartAfter=after
         ):
             for item in page.get("Contents", []):
                 body = self.client.get_object(Bucket=self.bucket, Key=item["Key"])["Body"].read()
-                yield [Update(**orjson.loads(x)) for x in gzip.decompress(body).splitlines()]
+                yield [orjson.loads(line) for line in gzip.decompress(body).splitlines()]
+
+
+def _folder(package: str) -> str:
+    return f"records/{quote(package, safe='')}/"
 
 
 def _hour(t: float) -> str:

@@ -25,7 +25,7 @@ from feedlag.adapters.memory import (
     MemoryRecords,
 )
 from feedlag.adapters.mongo import MongoRecords
-from feedlag.core.record import Record, taken_down
+from feedlag.core.record import Change, Record, Version, taken_down
 from feedlag.ports import Ledger, NotQueued, Position, Queue, Raw, Records, State, Update
 
 NOW = 1_800_000_000.0
@@ -521,12 +521,49 @@ def test_only_the_pages_since_a_moment(raw: Raw) -> None:
     assert kept == ["p3", "p4"]
 
 
+def of(package: str, rev: int) -> Record:
+    """With something in every part of it, or nobody would notice that half of one is missing."""
+    versions: list[Version] = [
+        {"v": f"1.{n}.0", "at": 100 + n, "by": f"mark-{n}", "script": n == 2, "proof": n < 2}
+        for n in range(3)
+    ]
+    change: Change = {"kind": "proof_missing", "from_rev": rev - 1, "to_rev": rev, "at": 102}
+    return {
+        "_id": package,
+        "rev": rev,
+        "modified": 102,
+        "latest": "1.2.0",
+        "owners": ["mark-0", "mark-2"],
+        "versions": versions,
+        "gone_at": None,
+        "changes": [change],
+        "changed_at": 102,
+    }
+
+
+def test_every_record_comes_back(raw: Raw) -> None:
+    for package, rev in [("a", 9), ("@scope/b", 2), ("a", 10), ("a", 10)]:  # the last one twice
+        raw.keep_record(up(package, rev), of(package, rev))
+    assert {r["rev"]: r for r in raw.kept("a")} == {9: of("a", 9), 10: of("a", 10)}
+    assert list(raw.kept("@scope/b")) == [of("@scope/b", 2)]
+    assert {(r["_id"], r["rev"]) for r in raw.kept()} == {("a", 9), ("a", 10), ("@scope/b", 2)}
+    assert list(raw.kept("c")) == []
+
+
+def test_a_record_is_kept_again_while_somebody_reads(raw: Raw) -> None:
+    for rev in (1, 2, 3):
+        raw.keep_record(up("a", rev), of("a", rev))
+    reader = iter(raw.kept("a"))
+    first = next(reader)
+    raw.keep_record(up("a", 2), of("a", 2))  # the first worker died after it had kept this one
+    assert {r["rev"]: r for r in (first, *reader)} == {rev: of("a", rev) for rev in (1, 2, 3)}
+
+
 def test_every_record_is_an_object_of_its_own(aws: Any, name: str) -> None:
-    """Nothing in the pipeline reads these back. They are there to run it all again one day."""
     real.make_tables(aws("sqs"), aws("dynamodb"), aws("s3"), name)
     raw = real.S3Raw(aws("s3"), name)
     for rev in (9, 10):
-        raw.keep_record(up("@scope/b", rev), {**rec(rev), "_id": "@scope/b"})
+        raw.keep_record(up("@scope/b", rev), of("@scope/b", rev))
     kept = aws("s3").list_objects_v2(Bucket=name, Prefix="records/")["Contents"]
     keys = [x["Key"] for x in kept]
     assert keys == [f"records/%40scope%2Fb/{n:08d}.json.gz" for n in (9, 10)]  # and in order

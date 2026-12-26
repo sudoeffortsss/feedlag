@@ -10,6 +10,7 @@
   feedlag parked              what was set aside or forgotten, and why
   feedlag retry PACKAGE REV   put one of those back
   feedlag story PACKAGE       every step of every update of one package
+  feedlag kept PACKAGE        what it looked like each time we asked, one line of JSON for each
 
 `local` needs nothing but MongoDB on this machine. The others read their settings from the
 environment, see config.py.
@@ -24,6 +25,7 @@ import sys
 import time
 from pathlib import Path
 
+import orjson
 from prometheus_client import start_http_server
 
 from . import local, programs
@@ -85,6 +87,9 @@ def main(argv: list[str] | None = None) -> int:
         case "story":
             for entry in services.ledger.history(given.package):
                 print(_story(entry))
+        case "kept":
+            for record in sorted(services.raw.kept(given.package), key=lambda r: r["rev"]):
+                print(orjson.dumps(record).decode())
     return 0
 
 
@@ -119,6 +124,7 @@ def _arguments() -> argparse.ArgumentParser:
     retry.add_argument("package")
     retry.add_argument("rev", type=int)
     commands.add_parser("story").add_argument("package")
+    commands.add_parser("kept").add_argument("package")
     return cli
 
 
