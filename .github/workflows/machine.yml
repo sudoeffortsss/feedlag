@@ -1,0 +1,73 @@
+# The main machine's start script, as it is, on a real Linux with the kind of processor it has on AWS.
+# Does k3s come up with our image? Is an update lost? Is a version that cannot start taken back? AWS,
+# npm and the database are stand-ins. Only by hand: gh workflow run machine -f image=ghcr.io/...
+name: machine
+
+on:
+  workflow_dispatch:
+    inputs:
+      image: {required: true, description: what the release workflow has made}
+
+permissions: {contents: read, packages: read} # the second one to fetch the private image
+
+jobs:
+  machine:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    env:
+      AWS_ENDPOINT_URL: http://127.0.0.1:5000
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
+      AWS_DEFAULT_REGION: us-east-1
+      KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+      TF_VAR_image: ${{ inputs.image }}
+      TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: "3.13"}
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with: {tofu_version: 1.13.13, tofu_wrapper: false}
+      - run: make env
+      - name: AWS, npm and a database
+        run: |
+          here=$(hostname -I | cut -d' ' -f1)
+          docker run --detach --network host mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c --bind_ip_all
+          PYTHONPATH=src:. .venv/bin/python infra/aws/stand_ins.py "$here" > settings.json 2> log.txt &
+          until [ -s settings.json ]; do sleep 1; done
+          secret() { aws ssm put-parameter --type SecureString --name "/feedlag/$1" --value "$2"; }
+          secret mongo-uri "mongodb://$here:27017/?directConnection=true"
+          secret people-key "$(openssl rand -hex 32)"
+          secret image-token "$TOKEN"
+      - name: The machine starts with its own script
+        run: |
+          tofu -chdir=infra/aws init -input=false
+          blanks="{image = var.image, files = local.files, settings = $(cat settings.json)}"
+          echo "base64encode(templatefile(\"start-main.sh\", merge(local.start, $blanks)))" |
+            tofu -chdir=infra/aws console | tr -d '"\n' | base64 --decode > start-main.sh
+          sudo --preserve-env bash start-main.sh
+          sudo kubectl config set-context --current --namespace feedlag
+          sudo chmod a+r "$KUBECONFIG"
+          kubectl wait --for condition=Available deployment --all --timeout 300s
+          kubectl get nodes,pods --output wide
+      - name: Updates come in, and none is lost
+        run: |
+          pkill -USR1 -f stand_ins.py # about 300 updates in 20 seconds
+          sleep 130 # everything runs ten times as fast, and a check leaves out the last ten minutes
+          page=/api/v1/namespaces/feedlag/services/status:http/proxy/status.json
+          until [ "$(kubectl get --raw "$page" | jq .open)" = 0 ]; do sleep 5; done
+          kubectl create job now --from cronjob/check
+          kubectl wait --for condition=Complete job/now --timeout 120s
+          kubectl logs job/now | tee said.txt
+          for line in 'seen +[1-9]..' 'lost +0' 'still_open +0'; do grep -Eqx "$line" said.txt; done
+      - name: A version that cannot start is taken back
+        run: |
+          there=$(kubectl get service prometheus --output jsonpath='{.spec.clusterIP}')
+          python3 /opt/feedlag/release/roll.py --prometheus "http://$there:9090" busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5 | tee said.txt
+          grep -q 'went back: ' said.txt
+      - if: failure()
+        run: |
+          sudo journalctl --unit k3s --no-pager --lines 60
+          kubectl get pods,events --output wide
+          kubectl logs --selector program --prefix --tail 20
