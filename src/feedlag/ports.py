@@ -208,6 +208,10 @@ class Ledger(Protocol):
         ...
 
     def reopen(self, update: Update, now: float) -> bool: ...
+    def count(self, state: State) -> int:
+        """How many lines are open, or parked."""
+        ...
+
     def oldest(self, state: State, most: int) -> list[Entry]:
         """Lines that are open, or parked, longest-waiting first."""
         ...
@@ -237,7 +241,7 @@ class Position:
     watching_since: float
     trail: tuple[tuple[float, int], ...] = ()  # (time, seq), oldest first
     began: int = 0  # where in the feed we started
-    seen: int = 0  # updates taken in since then
+    seen: int = 0  # updates our place has moved past since then, or that turned up behind it
     read_at: float = 0.0
 
 

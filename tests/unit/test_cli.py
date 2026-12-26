@@ -1,8 +1,12 @@
 """The commands a person types, against a folder with a small ledger in it."""
 
 import signal
+import socket
+import sys
 from collections.abc import Iterator
+from itertools import pairwise
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -76,6 +80,36 @@ def test_too_few_requests_for_the_feed_alone(
     with pytest.raises(SystemExit):
         cli.main(["local", "--home", str(tmp_path), "--per-second", per_second])
     assert "must be more than 0.25" in capsys.readouterr().err
+
+
+def test_a_taken_port_is_said_before_anything_starts(tmp_path: Path) -> None:
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        port = other.getsockname()[1]
+        with pytest.raises(SystemExit, match=f"port {port} is taken"):
+            cli.main(["local", "--home", str(tmp_path), "--port", str(port)])
+    assert not (tmp_path / "records").exists()
+
+
+def test_what_ends_right_away_is_started_less_and_less_often(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = [1_000.0]
+    monkeypatch.setattr(local, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    program = local.Program("broken", [sys.executable, "-c", "pass"], tmp_path, {})
+    started = [now[0]]
+    while len(started) < 9:
+        program.process.wait()
+        lives = program.lives
+        program.keep_going()
+        now[0] += 0.5
+        if program.lives > lives:
+            started.append(now[0])
+    waits = [round(b - a) for a, b in pairwise(started)]
+    assert waits[:4] == [2, 4, 8, 16]
+    assert max(waits) <= 61
+    assert "broken.1 ended, starting it again in 2 s" in capsys.readouterr().out
 
 
 def test_the_key_for_peoples_marks_is_made_once(tmp_path: Path) -> None:

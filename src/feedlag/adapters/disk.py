@@ -193,6 +193,13 @@ class DiskLedger:
         with self._line(update) as line:
             return line.reopen(now)
 
+    # Both of these name the state in the question itself: only then is the small index used.
+
+    def count(self, state: State) -> int:
+        assert state in (State.OPEN, State.PARKED)
+        [(n,)] = self._file.read(f"SELECT count(*) FROM lines WHERE state = '{state.value}'")
+        return int(n)
+
     def oldest(self, state: State, most: int) -> list[Entry]:
         assert state in (State.OPEN, State.PARKED)
         rows = self._file.read(

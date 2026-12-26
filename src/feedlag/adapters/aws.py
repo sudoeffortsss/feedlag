@@ -275,6 +275,16 @@ class DynamoLedger:
 
     # Reading it back
 
+    def count(self, state: State) -> int:
+        pages = self.client.get_paginator("query").paginate(
+            TableName=self.table,
+            IndexName=self.INDEX,
+            KeyConditionExpression="shelf = :shelf",
+            ExpressionAttributeValues={":shelf": {"S": state.value}},
+            Select="COUNT",
+        )
+        return sum(page["Count"] for page in pages)
+
     def oldest(self, state: State, most: int) -> list[Entry]:
         """The index runs a moment behind the table, so each line is read again from the table."""
         got = self.client.query(

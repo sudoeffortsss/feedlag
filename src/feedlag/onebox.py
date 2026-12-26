@@ -43,9 +43,12 @@ class OneBox:
             name=name,
         )
 
-    def run(self, until: float) -> None:
-        """Keep reading the feed until `until`, then stop reading and finish what is queued."""
-        while True:
+    def run(self, until: float, *, finish: bool = True) -> None:
+        """Keep reading the feed until `until`, then stop reading and finish what is queued.
+
+        Without `finish` everything stops at that moment, in the middle of whatever is going on.
+        """
+        while finish or self.clock.now() < until:
             now = self.clock.now()
             if now < until and now >= self._next_page:
                 self.poller.run_once()
@@ -56,6 +59,8 @@ class OneBox:
             soon = [t for t in (self.queue.next_at(),) if t is not None]
             if now < until:
                 soon.append(self._next_page)
+            if not finish:
+                soon.append(until)
             if not soon:
                 return
             self.clock.time = max(now, min(soon))

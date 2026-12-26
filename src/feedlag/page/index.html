@@ -55,10 +55,10 @@ form button { background: var(--blue); color: #fff; border: 0; border-radius: 6p
   </header>
 
   <section class="tiles" aria-label="The numbers that matter">
-    <div class="card"><h2>Lost</h2><div class="big" id="lost">–</div><div class="soft small" id="lost-of"></div></div>
-    <div class="card"><h2>Not finished yet</h2><div class="big" id="open">–</div><div class="soft small" id="open-of"></div></div>
-    <div class="card"><h2>Updates heard</h2><div class="big" id="seen">–</div><div class="soft small" id="seen-of"></div></div>
-    <div class="card"><h2>Requests to npm</h2><div class="big" id="asked">–</div><div class="soft small" id="asked-of"></div><div class="meter"><i id="asked-meter" style="width:0"></i></div></div>
+    <div class="card"><h2>Lost</h2><div class="big" id="lost">…</div><div class="soft small" id="lost-of"></div></div>
+    <div class="card"><h2>Not finished yet</h2><div class="big" id="open">…</div><div class="soft small" id="open-of"></div></div>
+    <div class="card"><h2>Updates heard</h2><div class="big" id="seen">…</div><div class="soft small" id="seen-of"></div></div>
+    <div class="card"><h2>Requests to npm</h2><div class="big" id="asked">…</div><div class="soft small" id="asked-of"></div><div class="meter"><i id="asked-meter" style="width:0"></i></div></div>
   </section>
 
   <section class="two">
@@ -110,8 +110,9 @@ const lasted = s => {
   if (s < 172800) return `${Math.floor(s / 3600)} h${Math.floor(s % 3600 / 60) ? ` ${Math.floor(s % 3600 / 60)} min` : ''}`
   return `${Math.floor(s / 86400)} days`
 }
-const clock = t => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-const day = t => new Date(t * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' })
+// The page is in English, so the dates are too. The hours are those of whoever is looking.
+const clock = t => new Date(t * 1000).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+const day = t => new Date(t * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 const when = t => el('time', `${day(t)}, ${clock(t)}`, { title: new Date(t * 1000).toISOString() })
 
 const CHANGES = {
@@ -206,9 +207,9 @@ function show(s) {
     : `Something is wrong: the feed was last read ${lasted(s.at - s.read_at)} ago.`
 
   const check = s.checks[0]
-  $('lost').textContent = check ? count(check.lost) : '–'
+  $('lost').textContent = check ? count(check.lost) : 'not yet'
   $('lost').style.color = check?.lost ? 'var(--bad)' : ''
-  $('lost-of').textContent = check ? `of ${plural(check.seen, 'update')} compared with npm ${lasted(s.at - check.at)} ago` : 'the first comparison is still to come'
+  $('lost-of').textContent = check ? `of ${plural(check.seen, 'update')} compared with npm ${lasted(s.at - check.at)} ago` : 'the first comparison comes 15 minutes after the start'
   $('open').textContent = count(s.open)
   $('open-of').textContent = !s.open ? 'nothing is waiting' : `the oldest for ${lasted(s.oldest)}; ${s.overdue > 5 ? `one is overdue by ${lasted(s.overdue)}` : 'none is overdue'}`
   $('seen').textContent = count(s.seen)

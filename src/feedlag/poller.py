@@ -50,7 +50,7 @@ class Poller:
         self.every, self.reread_every, self.first_wait = every, reread_every, first_wait
         self.trail_every = trail_every
         self.position = ledger.load_position()
-        self._new = 0  # taken in since our place was last saved
+        self._late = 0  # turned up behind our place since that was last saved
         self._reread_at = -math.inf  # right after a start, look back once
 
     def step(self) -> bool:
@@ -62,10 +62,13 @@ class Poller:
         if not page.updates:
             self._check_feed_is_ahead(self.position.seq)
         self._take_in(page.updates)
+        # Every line on this page is past our place, so each is counted once: when we move past it.
+        # Counting only what is new would leave out a page that we died on half way.
+        heard = len(page.updates)
         # A quiet feed still leaves a trail, so that a check can tell how far back it may look.
         quiet_for = self.clock.now() - max((t for t, _ in self.position.trail), default=0.0)
         if page.last_seq > self.position.seq or quiet_for >= self.trail_every:
-            self._move_to(max(page.last_seq, self.position.seq))
+            self._move_to(max(page.last_seq, self.position.seq), heard)
         metrics.LAST_PAGE.set(self.clock.now())
         metrics.PAGES.inc()
         return len(page.updates) >= PAGE
@@ -86,6 +89,7 @@ class Poller:
             if not page.updates or page.last_seq <= since:
                 break
             since = page.last_seq
+        self._late += found
         metrics.LATE.inc(found)
         return found
 
@@ -136,7 +140,6 @@ class Poller:
             for update in some:
                 if update not in refused:
                     self.ledger.announce(update, update.seen_at + wait)
-        self._new += len(fresh) - len(refused)
         metrics.ANNOUNCED.inc(len(fresh) - len(refused))
         if refused:
             # The rest have their line now, so the next turn reads this page again and queues only
@@ -144,17 +147,16 @@ class Poller:
             raise NotQueued(refused)
         return len(fresh)
 
-    def _move_to(self, seq: int) -> None:
+    def _move_to(self, seq: int, heard: int) -> None:
         assert self.position is not None
         now, trail = self.clock.now(), self.position.trail
         if not trail or now - trail[-1][0] >= self.trail_every:
             trail = (*trail, (now, seq))[-TRAIL_LENGTH:]
-        moved = replace(
-            self.position, seq=seq, trail=trail, seen=self.position.seen + self._new, read_at=now
-        )
+        seen = self.position.seen + heard + self._late
+        moved = replace(self.position, seq=seq, trail=trail, seen=seen, read_at=now)
         if not self.ledger.save_position(moved, self.position):
             raise SomeoneElseIsReading(f"our place was {self.position.seq}")
-        self.position, self._new = moved, 0
+        self.position, self._late = moved, 0
 
 
 def follow(poller: Poller, stop: Sequence[bool]) -> None:

@@ -25,7 +25,7 @@ from .ports import PUT_BACK, Clock, Entry, Ledger, Queue, Records, State
 log = logging.getLogger("feedlag.status")
 
 NPM_LIMIT = 5_000_000  # requests a month: the line npm draws in its terms
-MOST = 2_000  # unfinished lines we look at
+MOST = 2_000  # unfinished lines we look into, the oldest ones; all of them are counted
 KEEP = 10.0  # seconds an answer is used again
 GRAPH = 24 * 60  # minutes
 
@@ -55,14 +55,17 @@ def overdue(entry: Entry, now: float) -> float:
 
 def look(ledger: Ledger, queue: Queue, now: float) -> dict[str, Any]:
     """Every update that is not finished, and why. Also sets the gauges the alarms are made of."""
-    waiting, parked = ledger.oldest(State.OPEN, MOST), ledger.oldest(State.PARKED, MOST)
+    waiting, parked = ledger.oldest(State.OPEN, MOST), ledger.oldest(State.PARKED, 100)
+    # The index can be a moment behind the lines themselves.
+    many = max(ledger.count(State.OPEN), len(waiting)) if len(waiting) == MOST else len(waiting)
+    aside = ledger.count(State.PARKED)
     oldest = max(0.0, now - waiting[0].update.seen_at) if waiting else 0.0
     late = max((overdue(e, now) for e in waiting), default=0.0)
     position, counts = ledger.load_position(), queue.counts()
-    metrics.OPEN.set(len(waiting))
+    metrics.OPEN.set(many)
     metrics.OLDEST_OPEN.set(oldest)
     metrics.OVERDUE.set(late)
-    metrics.PARKED.set(len(parked))
+    metrics.PARKED.set(aside)
     metrics.QUEUE.labels("ready").set(counts.ready)
     metrics.QUEUE.labels("held").set(counts.held)
     metrics.READ_AT.set(position.read_at if position else 0.0)
@@ -70,12 +73,12 @@ def look(ledger: Ledger, queue: Queue, now: float) -> dict[str, Any]:
         "watching_since": position.watching_since if position else None,
         "read_at": position.read_at if position else None,
         "seen": position.seen if position else 0,
-        "open": len(waiting),
+        "open": many,
         "oldest": round(oldest),
         "overdue": round(late),
         "why": Counter(why(e) for e in waiting).most_common(),
         "slowest": [_line(e) | {"why": why(e), "next_at": e.next_at} for e in waiting[:8]],
-        "parked": len(parked),
+        "parked": aside,
         "set_aside": [_line(e) | {"why": e.reason} for e in reversed(parked[-8:])],
     }
 
@@ -138,7 +141,12 @@ class Page:
     """A small web server: the page, the numbers behind it, one package, and the gauges."""
 
     def __init__(
-        self, ledger: Ledger, queue: Queue, records: Records, clock: Clock, port: int
+        self,
+        ledger: Ledger,
+        queue: Queue,
+        records: Records,
+        clock: Clock,
+        address: tuple[str, int],
     ) -> None:
         self.ledger, self.queue, self.records, self.clock = ledger, queue, records, clock
         self._turn, self._answer, self._made = threading.Lock(), b"", -KEEP
@@ -164,7 +172,7 @@ class Page:
 
             def log_message(self, format: str, *args: Any) -> None: ...
 
-        self.http = ThreadingHTTPServer(("", port), Handler)
+        self.http = ThreadingHTTPServer(address, Handler)
         self.http.daemon_threads = True
 
     def answer(self, path: str) -> tuple[int, str, bytes]:

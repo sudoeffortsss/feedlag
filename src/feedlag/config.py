@@ -55,6 +55,7 @@ class Settings:
     hold: int = 180  # seconds until the queue gives an update to somebody else
     metrics_port: int = 0  # 0 means: do not serve them
     status_port: int = 8080
+    status_host: str = "127.0.0.1"  # only this machine; in the cloud 0.0.0.0, which is everybody
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> Settings:
@@ -81,6 +82,7 @@ class Settings:
             hold=int(got.get("FEEDLAG_HOLD", "180")),
             metrics_port=int(got.get("FEEDLAG_METRICS_PORT", "0")),
             status_port=int(got.get("FEEDLAG_STATUS_PORT", "8080")),
+            status_host=got.get("FEEDLAG_STATUS_HOST", "127.0.0.1"),
         )
 
 

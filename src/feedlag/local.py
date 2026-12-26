@@ -3,7 +3,8 @@
 These are the programs that run in the cloud, each in its own process, so any of them can be killed
 without the others noticing. Whatever ends is started again. Everything they know is in one folder,
 so stopping this and starting it tomorrow goes on from the same place in the feed. If this program
-itself is killed, the others notice and stop on their own.
+itself is killed, the others notice and stop on their own. Only the database does not. The next
+start stops it.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ from pymongo.errors import OperationFailure
 
 from .config import DISK
 
-RESTART_AFTER = 1.0
+RESTART_AFTER, AT_MOST, SHORT_LIFE = 1.0, 60.0, 10.0
 FIRST_CHECK, CHECK_EVERY = 900.0, 3_600.0
 STARTER = "FEEDLAG_STARTER"  # the process that keeps this one running
 FEED_REQUESTS = 0.25  # of the requests to npm, this many a second are kept for the feed
@@ -40,7 +41,8 @@ class Program:
         self.name, self.command, self.env = name, list(command), env
         self.log = home / "logs" / f"{name}.log"
         self.log.parent.mkdir(parents=True, exist_ok=True)
-        self.lives = 0
+        self.lives, self._short_lives = 0, 0
+        self._start_at: float | None = None
         self.start()
 
     @property
@@ -52,7 +54,23 @@ class Program:
     def alive(self) -> bool:
         return self.process.poll() is None
 
+    def keep_going(self) -> None:
+        """Start it again if it has ended. The more often it ends right away, the longer we wait."""
+        if self.alive:
+            return
+        now = time.monotonic()
+        if self._start_at is None:
+            self._short_lives = self._short_lives + 1 if now - self._born < SHORT_LIFE else 0
+            wait = min(AT_MOST, RESTART_AFTER * 2**self._short_lives)
+            self._start_at = now + wait
+            print(
+                f"{self.alias} ended, starting it again in {wait:.0f} s, see {self.log}", flush=True
+            )
+        elif now >= self._start_at:
+            self.start()
+
     def start(self) -> None:
+        self._born, self._start_at = time.monotonic(), None
         self.lives += 1
         env = {**os.environ, **self.env, "FEEDLAG_NAME": self.alias, STARTER: str(os.getpid())}
         with self.log.open("ab") as log:
@@ -78,6 +96,12 @@ def run(home: Path, stop: Sequence[bool], *, workers: int, per_second: float, po
         fcntl.flock(in_use, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         raise SystemExit(f"{home} is in use by another feedlag local") from None
+    with socket.socket() as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(("127.0.0.1", port))
+        except OSError:
+            raise SystemExit(f"port {port} is taken, choose another one with --port") from None
     print(f"everything is in {home}, Ctrl-C stops it", flush=True)
     programs: list[Program] = []
     check: Program | None = None
@@ -101,11 +125,8 @@ def run(home: Path, stop: Sequence[bool], *, workers: int, per_second: float, po
                 check = Program("check", [*ours, "check"], home, env | slow)
                 check_at += CHECK_EVERY
             for program in programs:
-                if not program.alive:
-                    print(f"{program.alias} ended, starting it again", flush=True)
-                    time.sleep(RESTART_AFTER)
-                    program.start()
-            time.sleep(0.5)
+                program.keep_going()
+            time.sleep(0.25)
     finally:
         for program in [*([check] if check else []), *reversed(programs)]:  # the database last
             program.stop()

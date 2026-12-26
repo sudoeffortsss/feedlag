@@ -268,6 +268,31 @@ def test_a_full_page_with_a_known_line_on_it_still_means_read_on(
     assert poller.run_once()
 
 
+@pytest.mark.parametrize("where", CUTS)
+def test_the_number_of_updates_heard_survives_a_crash(
+    world: World, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    world.poller().run_once()
+    for n in range(10):
+        world.publish(f"p{n}", START + n)
+    world.publish("slow", START + 5, shown_after=60)
+    world.publish("last", START + 11)
+    world.clock.time = START + 15
+
+    def cut(*_: Any) -> Any:
+        raise PowerCut
+
+    part, method = where.split(".")
+    with monkeypatch.context() as patched:
+        patched.setattr(getattr(world, part), method, cut)
+        with pytest.raises(PowerCut):
+            world.poller().step()
+    poller = world.poller()
+    turns(world, poller, 60, lambda _: None)
+    assert world.ledger.position is not None
+    assert world.ledger.position.seen == len(world.ledger.lines) == 12
+
+
 def test_a_quiet_feed_still_leaves_a_trail(world: World) -> None:
     """A check only looks at what is older than the trail, so the trail must not stand still."""
     world.poller().run_once()

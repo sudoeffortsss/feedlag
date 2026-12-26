@@ -86,9 +86,9 @@ def serve_status(services: Services, stop: Sequence[bool]) -> None:
         services.queue,
         services.records,
         services.clock,
-        services.settings.status_port,
+        (services.settings.status_host, services.settings.status_port),
     )
-    log.info("the page is at http://127.0.0.1:%s", page.http.server_port)
+    log.info("the page is at http://%s:%s", *page.http.server_address)
     status.serve(page, stop)
 
 

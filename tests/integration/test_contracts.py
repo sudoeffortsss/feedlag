@@ -167,6 +167,7 @@ def test_the_oldest_ones_on_each_shelf(ledger: Ledger) -> None:
     ledger.settle(up("p3", 1, NOW + 3), State.PARKED, NOW, got_rev=None, reason="missing")
     assert [e.update.package for e in ledger.oldest(State.OPEN, 2)] == ["p2", "p4"]
     assert [e.update.package for e in ledger.oldest(State.PARKED, 2)] == ["p3"]
+    assert (ledger.count(State.OPEN), ledger.count(State.PARKED)) == (3, 1)
 
 
 def test_reports_come_back_newest_first(ledger: Ledger) -> None:

@@ -125,6 +125,9 @@ class MemoryLedger:
     def reopen(self, update: Update, now: float) -> bool:
         return self.lines[update.package, update.rev].reopen(now)
 
+    def count(self, state: State) -> int:
+        return sum(e.state is state for e in self.lines.values())
+
     def oldest(self, state: State, most: int) -> list[Entry]:
         assert state in (State.OPEN, State.PARKED)
         there = [e for e in self.lines.values() if e.state is state]
