@@ -73,7 +73,8 @@ jobs:
       - name: A version that cannot start is taken back
         run: |
           there=$(kubectl get service prometheus --output jsonpath='{.spec.clusterIP}')
-          python3 /opt/feedlag/release/roll.py --prometheus "http://$there:9090" busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5 | tee /dev/stderr | grep 'went back: '
+          # For the right reason. An alarm that happens to ring would take it back too.
+          python3 /opt/feedlag/release/roll.py --prometheus "http://$there:9090" busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5 | tee /dev/stderr | grep -E 'went back: .*(started again|still not)'
           free -m; ps -eo rss,args --sort=-rss | head -11 | cut -c1-120
       - if: failure() || cancelled() # when the twenty minutes are over, GitHub cancels the job
         run: |
