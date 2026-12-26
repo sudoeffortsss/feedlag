@@ -199,8 +199,8 @@ feed has shown it is accounted for.
 | [`release`](release/) | How a new version goes out, and comes back by itself |
 | [`k8s`](k8s/), [`infra`](infra/) | Where it runs |
 
-On December 26, 2026 that was 6,976 lines of programs, 10,748 of tests and drills, and 2,092 of
-configuration. Generated files and recordings are not counted.
+On December 26, 2026 that was 7,213 lines of programs, 11,291 of tests and drills, and 2,147 of
+configuration. Generated files, recordings and the ten schemas from Kubernetes are not counted.
 
 `make env` and `make ci` run every check but two: `make cluster` needs kwok and kubectl, and
 `make image` needs Docker. GitHub runs those as well.
