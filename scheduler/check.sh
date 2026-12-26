@@ -34,6 +34,9 @@ if "$python" -c "import grpc" 2>/dev/null; then
   # Every wait and every deadline in these tests is multiplied by SLOWER, see tests/slower.py.
   SLOWER="${SLOWER:-$slower}" SCHEDULER="$PWD/build/$kind/scheduler" PYTHONPATH=../src:.. \
     "$python" -m pytest -q tests
+elif [ -n "${CI:-}" ]; then
+  echo "the end-to-end tests cannot run: $python has no grpcio" >&2
+  exit 1
 else
   echo "SKIPPED the end-to-end tests: $python has no grpcio (pip install '.[scheduler]')"
 fi
