@@ -16,9 +16,12 @@ import os
 import re
 import shutil
 import subprocess
+import sys
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import boto3
@@ -31,6 +34,7 @@ from moto.server import ThreadedMotoServer
 from moto.sqs.responses import SQSResponse
 from moto.ssm.responses import SimpleSystemManagerResponse
 
+from feedlag import outside
 from feedlag.adapters.aws import DynamoLedger, S3Raw, SqsQueue
 from feedlag.core.record import taken_down
 from feedlag.ports import State, Update
@@ -113,6 +117,7 @@ class Cloud:
 @pytest.fixture(scope="module")
 def cloud(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Cloud]:
     folder = tmp_path_factory.mktemp("cloud")
+    subprocess.run(["bash", str(ROOT / "infra/aws/pack-outside.sh")], check=True)
     for part in ("infra/aws", "k8s", "monitor", "release"):
         shutil.copytree(ROOT / part, folder / part)
     (folder / "infra/aws/only_here_override.tf").write_text(ONLY_HERE)
@@ -238,6 +243,49 @@ def test_a_workers_role_stops_there(cloud: Cloud, role: Any) -> None:
     for attempt in forbidden:
         with pytest.raises(ClientError, match=REFUSED):
             attempt()
+
+
+def test_the_look_from_outside(cloud: Cloud, role: Any, monkeypatch: Any, capsys: Any) -> None:
+    """With the settings and the rights that AWS will give it."""
+    made = cloud.client("lambda").get_function_configuration(FunctionName="feedlag-outside")
+    alarms = cloud.client("cloudwatch").describe_alarms()["MetricAlarms"]
+    names, now = made["Environment"]["Variables"], time.time()
+    lines = [Update(p, 5, n, False, now - 900) for n, p in enumerate(["kept", "forgotten"])]
+    DynamoLedger(cloud.client("dynamodb"), names["FEEDLAG_TABLE"]).announce(lines[0], now - 120)
+    S3Raw(cloud.client("s3"), names["FEEDLAG_BUCKET"]).keep_page(lines)
+
+    client = role("outside")
+    monkeypatch.setattr(outside, "boto3", SimpleNamespace(client=client))
+    settings = {**names, "AWS_LAMBDA_FUNCTION_NAME": made["FunctionName"]}
+    monkeypatch.setattr(outside, "os", SimpleNamespace(environ=settings))
+    outside.handler({}, None)
+    said = json.loads(capsys.readouterr().out)
+    assert said["LinesWithoutEntry"] == 1
+    assert 2 <= said["MinutesOverdue"] < 3
+    [group] = said["_aws"]["CloudWatchMetrics"]
+    told = {(group["Namespace"], metric["Name"]) for metric in group["Metrics"]}
+    assert told == {(alarm["Namespace"], alarm["MetricName"]) for alarm in alarms}
+
+    ledger = DynamoLedger(client("dynamodb"), names["FEEDLAG_TABLE"])
+    raw = S3Raw(client("s3"), names["FEEDLAG_BUCKET"])
+    forbidden: list[Callable[[], Any]] = [
+        lambda: ledger.announce(lines[1], now),
+        lambda: raw.keep_page(lines),
+        lambda: client("s3").get_object(Bucket=raw.bucket, Key="records/kept/00000005.json.gz"),
+        lambda: client("s3").list_objects_v2(Bucket="another-bucket"),
+        lambda: client("ssm").get_parameter(Name="/feedlag/mongo-uri"),
+    ]
+    for attempt in forbidden:
+        with pytest.raises(ClientError, match=REFUSED):
+            attempt()
+
+
+def test_the_packed_look_has_all_it_needs(cloud: Cloud) -> None:
+    """Except boto3, which AWS adds, and orjson, which is there but for another processor."""
+    code = """if True:
+        import sys; sys.path.append("build/outside.zip"); import feedlag.outside
+        assert "outside.zip" in feedlag.outside.__file__ and "pymongo" not in sys.modules"""
+    subprocess.run([sys.executable, "-I", "-c", code], cwd=cloud.folder / "infra/aws", check=True)
 
 
 def test_only_the_named_workflow_can_borrow_the_release_role(cloud: Cloud) -> None:
@@ -411,6 +459,11 @@ def test_destroy_leaves_nothing_behind(cloud: Cloud) -> None:
         "templates": ec2.describe_launch_templates()["LaunchTemplates"],
         "groups": cloud.client("autoscaling").describe_auto_scaling_groups()["AutoScalingGroups"],
         "roles": [r["RoleName"] for r in iam.list_roles()["Roles"] if "feedlag" in r["RoleName"]],
+        "functions": cloud.client("lambda").list_functions()["Functions"],
+        "alarms": cloud.client("cloudwatch").describe_alarms()["MetricAlarms"],
+        "clocks": cloud.client("scheduler").list_schedules()["Schedules"],
+        "topics": cloud.client("sns").list_topics()["Topics"],
+        "logs": cloud.client("logs").describe_log_groups()["logGroups"],
         "logins": iam.list_open_id_connect_providers()["OpenIDConnectProviderList"],
     }
     assert left == {name: [] for name in left}
