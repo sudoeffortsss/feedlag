@@ -1,0 +1,93 @@
+# feedlag
+
+Writes down every update to the public npm registry, and checks against npm that none is missing.
+
+npm says that a package has changed before the details can be fetched. Ask right away and you get
+the copy from before the update, with a friendly 200, or a 404 for a package that was just born. In
+a five-minute recording that happened to 29 of 74 updates. feedlag knows which revision it is
+waiting for, asks again until it has that one, and never writes down an older copy.
+
+## Run it
+
+You need Python 3.13 and MongoDB (`brew tap mongodb/brew && brew install mongodb-community`).
+
+```sh
+python3.13 -m venv .venv && .venv/bin/pip install .
+.venv/bin/feedlag local
+```
+
+It starts at the newest update and shows how it is going on http://127.0.0.1:8080. It asks the real
+npm, at most twice a second. Ctrl-C stops it, and the next start goes on from the same place.
+
+```sh
+source ~/.feedlag/env
+.venv/bin/feedlag check            # ask npm again, compare, exit with 1 if something is lost
+.venv/bin/feedlag story left-pad   # every step of every update of one package
+.venv/bin/feedlag --help
+```
+
+## How it works
+
+```mermaid
+flowchart LR
+  feed["npm's feed<br>left-pad is now at revision 195"] --> poller
+  poller --> queue --> workers
+  documents["npm's documents<br>may still say 194"] --> workers
+  workers --> records[("records")]
+  poller --> ledger[("ledger")]
+  workers --> ledger
+  ledger --> page["status page"]
+  records --> check["check"]
+  ledger --> check
+  feed --> check
+```
+
+- **The poller saves its place last.** First it keeps the raw lines, then it queues them, then it
+  opens a line for each in the ledger. Whenever the machine dies, some lines are read twice and none
+  is skipped.
+- **An answer is judged by its revision, not by its status.** An older one is put back for a few
+  seconds, a 404 for a few minutes. Every update ends in one of three ways: recorded, taken down, or
+  set aside with the reason.
+- **A record is replaced only if it is still the one we compared with.** So two workers with the same
+  package cannot undo each other's work, and every message may come twice, in any order.
+- **The check does not trust any of this.** It reads the same stretch of the feed again and compares
+  every package in it with what is stored.
+
+What gets recorded: a package that was quiet for a year and publishes again, a new version that runs
+a script on install, an account that never published there before, changed owners, and versions that
+disappear. npm deletes the details of a removed version. Here they stay.
+
+## How do you know nothing is lost?
+
+| What was tried | Result | Try it yourself |
+|---|---|---|
+| Every update handled the moment it is heard | 29 of 74 wrong | `python -m tools.right_away release/tapes/*.gz` |
+| The same updates through the pipeline | 0 of 74 wrong | the same command |
+| Each message three times, in any order | the records are the same, byte for byte | `pytest tests/unit/test_whole_run.py` |
+| Killed, frozen and cut off while it works | see [drills](drills/) | `python -m drills kill-worker --times 20` |
+
+## What it does not do
+
+- npm's feed shows only the last change of each package. If one changes twice within 15 seconds,
+  nobody ever sees the first. "None is missing" means every update the feed has shown us.
+- People are never named. Who published a version is stored as a mark made with a secret key.
+- There is one poller. If its machine dies, nothing is lost, but nothing new is heard until another
+  one starts.
+- It has run on a laptop, not on AWS yet. The files for it are here and have been tried against a
+  stand-in.
+
+## What is where
+
+| | |
+|---|---|
+| [`src/feedlag/core`](src/feedlag/core) | The decisions, as plain functions: what an answer means, how long to wait, what has changed |
+| [`src/feedlag`](src/feedlag) | The poller, the workers, the check and the status page. [`ports.py`](src/feedlag/ports.py) says what they need from the outside |
+| [`src/feedlag/adapters`](src/feedlag/adapters) | SQS, DynamoDB, S3 and MongoDB, and the same things in one folder or in memory. All of them pass the same tests |
+| [`scheduler`](scheduler/) | Our own queue in C++, in place of SQS |
+| [`drills`](drills/) | Breaking it on purpose, and counting |
+| [`monitor`](monitor/) | When somebody should look |
+| [`release`](release/) | How a new version goes out, and comes back by itself |
+| [`k8s`](k8s/), [`infra`](infra/) | Where it runs |
+| [`compare`](compare/) | The same work on two other clouds |
+
+`make env` and `make ci` run every check there is.
