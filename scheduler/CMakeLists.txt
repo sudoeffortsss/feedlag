@@ -14,6 +14,9 @@ set(CHECKER "" CACHE STRING "address, undefined or thread")
 if(CHECKER)
   add_compile_options(-fsanitize=${CHECKER} -fno-omit-frame-pointer -fno-sanitize-recover=all)
   add_link_options(-fsanitize=${CHECKER})
+  # The installed absl was built without a checker. With one, its hash table would be laid out
+  # differently in our half of the program than in its own.
+  add_compile_definitions(NDEBUG_SANITIZER)
 endif()
 
 find_package(Threads REQUIRED)

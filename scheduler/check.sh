@@ -9,6 +9,13 @@ case "$kind" in
   address | undefined | thread) checker="$kind" ;;
   *) echo "usage: check.sh plain|address|undefined|thread" >&2; exit 2 ;;
 esac
+# On macOS 26.6 the checkers of Xcode 26.3 hang or crash before an empty program has begun. Those of
+# the Command Line Tools work.
+tools=/Library/Developer/CommandLineTools
+if [ -n "$checker" ] && [ -z "${CXX:-}" ] && [ -x "$tools/usr/bin/c++" ]; then
+  export CXX="$tools/usr/bin/c++" SDKROOT="$tools/SDKs/MacOSX.sdk"
+fi
+
 cmake -S . -B "build/$kind" -G Ninja -DCHECKER="$checker" >/dev/null
 cmake --build "build/$kind" -j "${JOBS:-2}"
 ctest --test-dir "build/$kind" --output-on-failure -j "${JOBS:-2}"
