@@ -112,10 +112,13 @@ aws ssm delete-parameters --names /feedlag/mongo-uri /feedlag/image-token /feedl
   /feedlag/join-word
 ```
 
-Then delete the token on GitHub as well.
+Then delete the token on GitHub as well. If you released from there, also run
+`gh variable delete RELEASE_ROLE` and `gh variable delete MAIN_MACHINE`, or the next release will
+look for a machine that is gone.
 
-This also deletes everything that was collected. With `throwaway = false` the table stays, and so
-does a bucket that has files in it. The command then ends with an error that says so.
+This also deletes everything that was collected on AWS. The records are in MongoDB and stay there.
+With `throwaway = false` the table stays, and so does a bucket that has files in it. The command then
+ends with an error that says so.
 
 ## What has been tried, and what has not
 
@@ -129,8 +132,17 @@ and none of this has been on a real account yet.
 - 2 GB is the least k3s asks for on its main machine, and that is all a `t4g.small` has. The C++
   scheduler with every npm package in memory does not fit next to it.
 - The files in `k8s/`, `monitor/` and `release/roll.py` go to the main machine once, when it is new.
-  To bring newer ones, replace it with `tofu apply -replace=aws_instance.main`. The workers follow
-  by themselves. Nothing is lost, because nothing is kept there except Prometheus' own history.
+  To bring newer ones, replace it. A new main machine starts with the `image` in your settings, so
+  first write the version there that is running now. Otherwise everything goes back to the first
+  one, without a word:
+
+  ```sh
+  kubectl -n feedlag get deployment worker -o jsonpath='{..image}'     # on the main machine
+  tofu apply -replace=aws_instance.main -var-file=$HOME/.feedlag-aws/feedlag.tfvars
+  gh variable set MAIN_MACHINE --body "$(tofu output -raw main_machine)"
+  ```
+
+  The workers follow by themselves. No update is lost. Prometheus starts with an empty history.
 - When an alarm in `monitor/` rings, it turns red on Prometheus' own page and it stops a release.
   It does not send anybody a mail.
 - A machine that AWS took back would stay on the cluster's list for good. `forget-machines.sh`
