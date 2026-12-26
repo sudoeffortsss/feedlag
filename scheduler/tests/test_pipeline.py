@@ -1,7 +1,8 @@
 """The pipeline's own poller and workers, not changed in any way, with this queue under them.
 
-An hour of made-up npm traffic goes by in twelve seconds, and the scheduler is killed all the time.
-Then the pipeline's own two books say whether anything was lost.
+An hour of made-up npm traffic goes by in twelve seconds, or in a minute under the thread checker,
+and the scheduler is killed all the time. Then the pipeline's own two books say whether anything was
+lost.
 """
 
 from __future__ import annotations
@@ -22,9 +23,10 @@ from feedlag.poller import Poller, follow
 from feedlag.ports import Job, Update
 from feedlag.worker import Worker, work
 from scheduler.processes import Scheduler
+from scheduler.tests.slower import SLOWER
 from tests.unit.test_whole_run import PEOPLE, START, busy_afternoon
 
-SPEED = 300.0
+SPEED = 300.0 / SLOWER
 
 
 class FastClock:
@@ -112,7 +114,7 @@ def test_nothing_is_lost_while_the_scheduler_dies_again_and_again(scheduler: Sch
         time.sleep(rng.uniform(0, 0.3))
         scheduler.start()
         deaths += 1
-    until = time.monotonic() + 30
+    until = time.monotonic() + 30 * SLOWER
     while (first := books.first_book(ledger, raw)).still_open or clock.now() < START + 4_400:
         assert time.monotonic() < until, first
         time.sleep(0.1)

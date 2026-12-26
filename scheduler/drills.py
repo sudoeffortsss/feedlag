@@ -17,7 +17,6 @@ import json
 import logging
 import random
 import statistics
-import struct
 import sys
 import tempfile
 import threading
@@ -30,11 +29,10 @@ from typing import Any
 from feedlag.adapters.scheduler import SchedulerQueue
 from feedlag.ports import Update
 
-from .processes import Process, Scheduler, worker
+from .processes import DONE, Process, Scheduler, changes, worker
 
 FROZEN_FOR, BREAK = 30.0, 60
 THROUGH = ("finished", "no longer had")  # the worker got to the end of the job
-PUT, DONE = 1, 5  # kinds of change, see src/change.h
 
 
 class Server(ThreadingHTTPServer):
@@ -147,7 +145,7 @@ class Stage:
             time.sleep(0.2)
         time.sleep(0.5)  # for the last lines in the log
         worked = {line["package"] for line in self.happened() if line["did"] in THROUGH}
-        done = finished_in(self.scheduler.journal)
+        done = Counter(p for _, kind, p in changes(self.scheduler.journal) if kind == DONE)
         lost = [p for p in self.promised if p not in worked or not done[p]]
         return len(self.promised), lost, [p for p, times in done.items() if times > 1]
 
@@ -155,25 +153,6 @@ class Stage:
         self.closing.set()
         for process in [*self.workers.values(), self.scheduler]:
             process.stop()
-
-
-def finished_in(journal: Path) -> Counter[str]:
-    """How often each job was finished, read from the journal without the scheduler's help."""
-    data, at = journal.read_bytes(), len("feedlag journal 2\n")
-    names, done = dict[int, str](), Counter[str]()
-    while at < len(data):
-        _, _, length, _ = struct.unpack_from("<8sIIq", data, at)
-        at, end = at + 24, at + 24 + length
-        while at < end:
-            kind, slot, _, _ = struct.unpack_from("<BIqQ", data, at)
-            at += 21
-            if kind == PUT:
-                [size] = struct.unpack_from("<I", data, at + 25)
-                names[slot] = data[at + 29 : at + 29 + size].decode()
-                at += 29 + size
-            elif kind == DONE:
-                done[names.pop(slot)] += 1
-    return done
 
 
 # Each drill does its damage once and says what it measured.

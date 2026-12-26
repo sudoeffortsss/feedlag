@@ -5,8 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 kind="${1:-plain}"
 case "$kind" in
-  plain) checker="" ;;
-  address | undefined | thread) checker="$kind" ;;
+  plain) checker="" slower=1 ;;
+  address | undefined | thread) checker="$kind" slower=2 ;;
   *) echo "usage: check.sh plain|address|undefined|thread" >&2; exit 2 ;;
 esac
 # On macOS 26.6 the checkers of Xcode 26.3 hang or crash before an empty program has begun. Those of
@@ -29,7 +29,9 @@ if [ "$kind" != plain ] && [ "$kind" != thread ] && [ -z "${CI:-}" ]; then
 fi
 python="${PYTHON:-../.venv/bin/python}"
 if "$python" -c "import grpc" 2>/dev/null; then
-  SCHEDULER="$PWD/build/$kind/scheduler" PYTHONPATH=../src:.. "$python" -m pytest -q tests
+  # Every wait and every deadline in these tests is multiplied by SLOWER, see tests/slower.py.
+  SLOWER="${SLOWER:-$slower}" SCHEDULER="$PWD/build/$kind/scheduler" PYTHONPATH=../src:.. \
+    "$python" -m pytest -q tests
 else
   echo "SKIPPED the end-to-end tests: $python has no grpcio (pip install '.[scheduler]')"
 fi
