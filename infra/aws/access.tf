@@ -76,7 +76,7 @@ data "aws_iam_policy_document" "main" {
   }
 
   statement {
-    actions   = ["ssm:GetParameter"]
+    actions = ["ssm:GetParameter"]
     resources = [
       for name in ["join-word", "image-token", "mongo-uri", "people-key"] : "${local.parameters}/${name}"
     ]
