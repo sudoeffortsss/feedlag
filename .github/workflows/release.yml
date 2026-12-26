@@ -42,7 +42,9 @@ jobs:
           docker tag feedlag "$name"
           docker push --quiet "$name"
           # From here on it goes by its fingerprint. A name can be moved to something else.
-          echo "image=$(docker inspect --format '{{index .RepoDigests 0}}' "$name")" >> "$GITHUB_OUTPUT"
+          image=$(docker inspect --format '{{index .RepoDigests 0}}' "$name")
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "$image" >> "$GITHUB_STEP_SUMMARY"
 
   roll:
     needs: image

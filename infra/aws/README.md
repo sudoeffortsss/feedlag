@@ -88,6 +88,16 @@ From then on, `gh workflow run release` puts out whatever is on `main`. What hap
 is in `release/roll.py`. The machines fetch the image without a password, so the package `feedlag`
 on GitHub has to be public.
 
+## If the workers do not come
+
+```sh
+aws autoscaling describe-scaling-activities --auto-scaling-group-name feedlag-workers \
+  --max-items 3 --query 'Activities[].[StatusCode, StatusMessage]' --output text
+```
+
+says why. If the account may not have spare machines, add `spare = false` and `workers = 1` to the
+settings and apply again.
+
 ## Take it down
 
 ```sh

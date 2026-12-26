@@ -125,6 +125,8 @@ def cloud(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Cloud]:
             (SQSResponse, "_get_iam_action", right_that_is_meant),
         ):
             patch.setattr(service, hook, meant, raising=False)
+        # AWS's ready-made policies are there as well. Whoever attaches one finds out what is in it.
+        patch.setenv("MOTO_IAM_LOAD_MANAGED_POLICIES", "true")
         server = ThreadedMotoServer(ip_address="127.0.0.1", port=0, verbose=False)
         server.start()
         _, port = server.get_host_and_port()

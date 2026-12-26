@@ -52,6 +52,15 @@ run "what_was_collected_can_be_protected" {
   }
 }
 
+run "workers_are_spare_machines_unless_the_account_has_none" {
+  command = plan
+
+  assert {
+    condition     = aws_autoscaling_group.workers.mixed_instances_policy[0].instances_distribution[0].on_demand_percentage_above_base_capacity == 0
+    error_message = "The normal price is more than twice as high."
+  }
+}
+
 run "free_credits_do_not_keep_the_budget_silent" {
   command = plan
 

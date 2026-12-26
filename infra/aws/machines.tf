@@ -184,7 +184,7 @@ resource "aws_autoscaling_group" "workers" {
 
   mixed_instances_policy {
     instances_distribution {
-      on_demand_percentage_above_base_capacity = 0 # spare machines only
+      on_demand_percentage_above_base_capacity = var.spare ? 0 : 100
       spot_allocation_strategy                 = "price-capacity-optimized"
     }
 

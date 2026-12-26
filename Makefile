@@ -51,6 +51,7 @@ replay:
 infra:
 	@test -n "$(CLOUDS)" || { echo "infra: no cloud found"; exit 1; }
 	tofu fmt -check -recursive infra
+	@for pack in $(wildcard infra/*/pack-*.sh); do bash $$pack || exit 1; done
 	@mkdir -p $(TF_PLUGIN_CACHE_DIR)
 	@for cloud in $(CLOUDS); do \
 	  echo "infra/$$cloud"; export TF_DATA_DIR=$(CACHE)/tofu/$$cloud; \

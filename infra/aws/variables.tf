@@ -69,6 +69,16 @@ variable "workers" {
   default     = 2
 }
 
+variable "spare" {
+  description = <<-EOT
+    Use spare machines for the workers, at less than half the price. Some new accounts may not have
+    them. Then set this to false, and workers to 1: a new account may use 5 processors at the normal
+    price, and each machine has 2.
+  EOT
+  type        = bool
+  default     = true
+}
+
 variable "budget_usd" {
   description = "Send a mail when a month has cost this much."
   type        = number
