@@ -98,6 +98,8 @@ a verdict: people do hand packages over.
   repository looks the same as before.
 - There is one poller. If its machine dies, nothing is lost, but nothing new is heard until another
   one starts.
+- Catching up takes long. npm changes 1.4 times a second and we fetch at most 1.75 documents in that
+  time, so a day without it takes 1.7 days to make up for. That is calculated, we have not tried it.
 - It has run on a laptop, not on AWS yet. The files for it are here and have been tried against a
   stand-in.
 
