@@ -29,9 +29,9 @@ jobs:
       - name: Get mongod, kubeconform and promtool
         run: |
           cd "$RUNNER_TEMP"
-          curl -fsSL -o mongodb.tar.gz https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-ubuntu2404-8.0.40.tgz
-          curl -fsSL -o kubeconform.tar.gz https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
-          curl -fsSL -o prometheus.tar.gz https://github.com/prometheus/prometheus/releases/download/v3.17.0/prometheus-3.17.0.linux-amd64.tar.gz
+          curl -fsSL --retry 5 --retry-all-errors -o mongodb.tar.gz https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-ubuntu2404-8.0.40.tgz
+          curl -fsSL --retry 5 --retry-all-errors -o kubeconform.tar.gz https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
+          curl -fsSL --retry 5 --retry-all-errors -o prometheus.tar.gz https://github.com/prometheus/prometheus/releases/download/v3.17.0/prometheus-3.17.0.linux-amd64.tar.gz
           sha256sum --check <<'END'
           edaa3ca6b02ee9f48b980fbd435b463701dc24a881bd071739241d4aadafa9fa  mongodb.tar.gz
           9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  kubeconform.tar.gz
@@ -110,7 +110,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           for program in kwok kwokctl; do
-            curl -fsSL -o "$program" "https://github.com/kubernetes-sigs/kwok/releases/download/v0.8.0/$program-linux-amd64"
+            curl -fsSL --retry 5 --retry-all-errors -o "$program" "https://github.com/kubernetes-sigs/kwok/releases/download/v0.8.0/$program-linux-amd64"
           done
           sha256sum --check <<'END'
           f5a4385a2ae1b9dd7f8acae18e002a75c0ebba124ae9d7259aa8dadb50711f46  kwok
@@ -141,7 +141,7 @@ jobs:
       - name: Get actionlint
         run: |
           cd "$RUNNER_TEMP"
-          curl -fsSL -o actionlint.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          curl -fsSL --retry 5 --retry-all-errors -o actionlint.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz" | sha256sum --check
           tar -xzf actionlint.tar.gz actionlint
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
