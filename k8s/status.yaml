@@ -44,6 +44,12 @@ spec:
             - {name: FEEDLAG_STATUS_HOST, value: 0.0.0.0} # on its own it only answers this machine
           ports:
             - {name: http, containerPort: 8080}
+          # Five minutes to get going, see poller.yaml.
+          startupProbe:
+            httpGet: {path: /healthy, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
           readinessProbe:
             httpGet: {path: /healthy, port: http}
           livenessProbe:

@@ -91,6 +91,16 @@ def test_a_worker_can_finish_before_its_machine_is_taken_away() -> None:
     assert 10 + 10 + 60 < grace < 120  # listen, connect, read; and AWS's two minutes
 
 
+def test_a_slow_start_is_not_taken_for_a_hang() -> None:
+    """As long as the roll script waits for a new worker. A restart makes it take the version back."""
+    probed = {n: c for n, p in pods().items() for c in p["containers"] if "livenessProbe" in c}
+    assert probed.keys() == {"poller", "worker", "status", "prometheus"}
+    for program, container in probed.items():
+        start = container["startupProbe"]
+        assert start["httpGet"] == container["livenessProbe"]["httpGet"], program
+        assert start["periodSeconds"] * start["failureThreshold"] >= roll.START_UP, program
+
+
 def test_the_settings_are_ones_the_programs_read() -> None:
     """A misspelt name would be ignored without a word, and the default used instead."""
     known = set(re.findall(r'"(FEEDLAG_\w+)"', Path(config.__file__).read_text()))

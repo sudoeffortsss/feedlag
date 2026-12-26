@@ -87,6 +87,12 @@ spec:
             - --storage.tsdb.retention.size=4GB
           ports:
             - {name: http, containerPort: 9090}
+          # Five minutes to get going, see poller.yaml. After a restart it first reads its own journal.
+          startupProbe:
+            httpGet: {path: /-/healthy, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
           readinessProbe:
             httpGet: {path: /-/ready, port: http}
           livenessProbe:

@@ -66,7 +66,14 @@ spec:
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
           ports:
             - {name: metrics, containerPort: 9100}
-          # A frozen process does not answer. After half a minute it is replaced.
+          # Five minutes to get going, see poller.yaml. release/roll.py waits as long for a new one, and
+          # takes a worker that was started twice for a broken version.
+          startupProbe:
+            httpGet: {path: /metrics, port: metrics}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          # From then on: a frozen process does not answer. After half a minute it is replaced.
           livenessProbe:
             httpGet: {path: /metrics, port: metrics}
             periodSeconds: 10

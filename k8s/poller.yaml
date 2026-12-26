@@ -50,6 +50,13 @@ spec:
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
           ports:
             - {name: metrics, containerPort: 9100}
+          # Five minutes to get going. On a small machine that has just been started, everything starts
+          # at once, and without this a slow start would look like a hang and be killed again and again.
+          startupProbe:
+            httpGet: {path: /metrics, port: metrics}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
           livenessProbe:
             httpGet: {path: /metrics, port: metrics}
             periodSeconds: 10
