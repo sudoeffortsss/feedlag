@@ -40,8 +40,8 @@ time had to wait longer than the table says, one of them for 16 minutes.
 
 Counted again with today's rules, 123 of the 12,979 packages did one of the things it looks for. The
 same account had published every version of 25 of them. Within six minutes it was no longer an owner
-of any, and the only owner remaining had published none of them. npm shows who owns a package and
-who published each version, but not that the owners changed. We had also recorded 59 versions, of 29
+of any, and the only owner remaining had published none of them. npm lists today's owners and those
+on the day of each version, but not when they changed. We had also recorded 59 versions, of 29
 packages, that were removed that night, 30 of them less than two days old. npm no longer says who
 published those or whether they run a script on install. We still have it, the publisher as a mark.
 
@@ -148,7 +148,7 @@ packages over.
   repository looks the same as before.
 - It compares a version with the ones before it. A new package has none, so one that is bad from its
   first version looks like any other new one until it is taken down.
-- Owners and removals only show if there is a copy from before. That night 2,351 packages had one.
+- Owners and removals only show if there is a copy from before. That night 2,350 packages had one.
 - It does not tell good from bad. Six of the packages have an advisory for malicious code, but none
   of the six names a version that came out that night, so this night cannot say if it would help.
 - There is one poller. If its machine dies, nothing is lost, but nothing new is heard until another
