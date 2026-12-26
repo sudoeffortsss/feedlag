@@ -47,6 +47,13 @@ Three ways of looking, and none of them trusts the others:
 3. Ask npm for every document again, build its record from nothing, and compare it with ours.
 
 A check that cannot fail proves nothing. So there is a control group: `--careless` uses a worker that
-takes each message off the queue before the work is done, which is the usual mistake, and the same
-drill has to catch it. The tests also take one line out of the ledger, take one record out of the
-database, and change one word in another, and expect to hear about it each time.
+takes each message off the queue before the work is done, which is the usual mistake. The same 20
+kills, the same 759 updates: it lost 28, the real worker none.
+
+Of those 28, a drill sees only 27 in somebody's hands. The last one was taken off the queue, and its
+worker died before it had written its name next to it in the ledger. So "caught in it" can be one or
+two short. "Lost" never is, because it does not use what the drill saw. It goes through every update at
+the end.
+
+The tests also take one line out of the ledger, take one record out of the database, and change one
+word in another, and expect to hear about it each time.
