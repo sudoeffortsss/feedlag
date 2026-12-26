@@ -10,7 +10,7 @@ CACHE ?= $(HOME)/.cache/feedlag
 # Our own code, for the tools that need to be told.
 TYPED := src tools drills release
 TESTS := tests release
-TAPES := $(wildcard release/tapes/*.jsonl.gz)
+TAPES := cases $(wildcard release/tapes/*.jsonl.gz)
 CLOUDS := $(notdir $(patsubst %/main.tf,%,$(wildcard infra/*/main.tf)))
 
 export PYTHONPATH := src:.
@@ -42,7 +42,7 @@ scheduler:
 	  for kind in plain address undefined thread; do scheduler/check.sh $$kind || exit 1; done; \
 	else echo "scheduler: SKIPPED, scheduler/check.sh does not exist yet"; fi
 
-# The last gate before a release: recorded traffic must end in exactly the same records.
+# The last gate before a release: the same traffic must end in exactly the same records.
 replay:
 	$(PY) -m release.replay check $(TAPES)
 
