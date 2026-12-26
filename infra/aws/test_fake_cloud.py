@@ -288,7 +288,8 @@ def test_every_file_arrives_in_one_piece(cloud: Cloud) -> None:
     )
     files = {path: body for path, body in sent if path != "forget-machines.sh"}
     assert files == {path: (ROOT / path).read_text() for path in files}
-    assert {"release/roll.py", "k8s/put.sh", "k8s/worker.yaml"} <= files.keys()
+    needed = {"release/roll.py", "k8s/put.sh", "k8s/worker.yaml", "monitor/alarms.yml"}
+    assert needed <= files.keys()
 
 
 def test_a_machine_is_taken_off_the_list_when_it_was_silent_twice(tmp_path: Path) -> None:

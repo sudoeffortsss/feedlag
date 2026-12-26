@@ -58,7 +58,7 @@ locals {
 
   # Everything the main machine needs from this repository, by the path it gets below /opt/feedlag.
   files = merge(
-    { for path in fileset(local.root, "{k8s/*.yaml,k8s/put.sh,monitor/*.yml,release/roll.py}") :
+    { for path in fileset(local.root, "{k8s/*.yaml,k8s/put.sh,monitor/alarms.yml,release/roll.py}") :
     path => file("${local.root}/${path}") },
     { "forget-machines.sh" = file("${path.module}/forget-machines.sh") },
   )
