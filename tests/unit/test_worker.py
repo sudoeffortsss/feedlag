@@ -476,7 +476,7 @@ def test_one_bad_update_does_not_stop_the_others(
             return save(record, expected_rev)
 
     monkeypatch.setattr(box.records, "save", picky)
-    work(box.worker(), stop, at_once=4)
+    work(box.worker(), stop, at_once=4, idle=0.0)  # were time to pass, p7 would be due again
     assert set(box.records.packages) == {f"p{n}" for n in range(20) if n != 7}
     assert line(box, "p7").log[-1][1] == "our side failed: ValueError"
     assert caplog.messages == ["could not finish p7 5: ValueError('not this one')"]
