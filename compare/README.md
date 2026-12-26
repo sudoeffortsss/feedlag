@@ -4,9 +4,9 @@ The pipeline runs on AWS. This answers one question about the other two: if a wo
 fast would it start, how fast would it work, and what would a million updates cost?
 
 `job.py` is the work: an hour of recorded npm traffic through the whole pipeline, in memory and on a
-clock that jumps. It prints when it is up, when it is ready, and what it did in one minute. `measure.py` starts
-it, reads its log and stops it. It does that in the same way everywhere, with the commands in
-`places.toml`, and it can do it on this machine too.
+clock that jumps. It prints when it is up, when it is ready, and what it did in one minute.
+`measure.py` starts it, reads its log and stops it. It does that in the same way everywhere, with the
+commands in `places.toml`, and it can do it on this machine too.
 
 | | starts in | loads in | updates a second | a million updates | runs |
 |---|---|---|---|---|---|
