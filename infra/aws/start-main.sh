@@ -25,6 +25,14 @@ if ! secret join-word > /etc/feedlag/join-word; then
     --value file:///etc/feedlag/join-word > /dev/null
 fi
 
+# 2 GB of memory is tight for all that runs here. With this, k3s can put aside what it is not using.
+# Our programs cannot: Kubernetes keeps them in memory. It looks for swap only when it starts.
+install -m 600 /dev/null /var/feedlag.swap
+dd if=/dev/zero of=/var/feedlag.swap bs=1M count=2048 status=none
+mkswap /var/feedlag.swap > /dev/null
+swapon /var/feedlag.swap
+echo '/var/feedlag.swap none swap defaults 0 0' >> /etc/fstab
+
 cat > /etc/systemd/system/k3s.service <<'FILE'
 [Unit]
 Description=The cluster's main machine
