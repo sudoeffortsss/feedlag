@@ -136,9 +136,10 @@ packages over.
 
 - [npm-follower](https://arxiv.org/abs/2308.12545) from Northeastern University kept the metadata and
   the code of every version, and counted 335,325 versions that were deleted between July 2022 and
-  May 2023. npm's feed carried the whole document then. That
-  [ended in May 2025](https://github.blog/changelog/2025-02-27-changes-and-deprecation-notice-for-npm-replication-apis/).
-  Since then the details have to be fetched from another place, and that place runs behind.
+  May 2023. npm's feed carried the whole document then. npm
+  [took that out](https://github.com/orgs/community/discussions/152515) with its new interface, the
+  [only one since May 2025](https://github.blog/changelog/2025-02-27-changes-and-deprecation-notice-for-npm-replication-apis/).
+  Now the details have to be fetched from another place, and that place runs behind.
 - [package-feeds](https://github.com/ossf/package-feeds) of the OpenSSF reads npm's list of the 200
   newest updates, by default every five minutes. When two of those lists do not overlap, it says that
   something may have been missed.
