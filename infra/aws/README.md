@@ -45,7 +45,7 @@ You need `tofu`, the `aws` command with a login, and a MongoDB address.
      [classic token](https://github.com/settings/tokens/new?scopes=read:packages&description=feedlag-aws)
      with `read:packages` and nothing else, for as many days as you need it. GitHub's packages accept
      no other kind. If the image is public, leave this one out.
-   - `people-key` hides the names of npm's maintainers in our records. With another key the same
+   - `people-key` hides the names of npm's maintainers in the records. With another key the same
      person gets another code, so keep it for as long as you keep the records.
 
 3. Build:
@@ -131,7 +131,7 @@ is in `release/roll.py`.
 
 The alarms in `monitor/` do not: they run on that machine. They mail nobody either. They turn red on
 Prometheus' own page, and all but one of them stop a release. So every ten minutes a small function
-that is on none of our machines (`src/feedlag/outside.py`) looks at the table and the bucket. It asks
+that is on none of the machines (`src/feedlag/outside.py`) looks at the table and the bucket. It asks
 four things:
 
 - How long ago did anybody read npm's feed?
@@ -219,13 +219,13 @@ plays an hour of real traffic through all the programs, on a stand-in for AWS, a
 request. A million updates come to $10.67. Of that, $5.14 is for files written to S3, and $4.75 of it is
 one habit: a worker writes one file for each update, and S3 charges for every file, however small.
 
-Files that several records share were tried and left out again. Records waited up to five seconds for
-each other, and nobody went on before the file was there. Three workers that each ask npm once a
-second got 3.3 records into a file, and never more than six. For a million updates S3 went from $5.15
-to $1.82, and an update took three seconds longer. But Amazon Data Firehose does that job for less. It
-takes $0.029 for a gigabyte and counts at least 5 KB for each record. At the sizes of the first night
-that is about $0.21, where files of our own cost $4.75 and shared ones $1.43. This last part is worked
-out from the price list and not tried.
+Files that several records share were tried and left out again. Records waited up to five seconds
+for each other, and nobody went on before the file was there. Three workers that each ask npm once a
+second got 3.3 records into a file, and never more than six. For a million updates S3 went from
+$5.15 to $1.82, and an update took three seconds longer. But Amazon Data Firehose does that job for
+less. It takes $0.029 for a gigabyte and counts at least 5 KB for each record. At the sizes of the
+first night that is about $0.21, where a file for each record cost $4.75 and shared ones $1.43. This
+last part is worked out from the price list and not tried.
 
 Whatever writes them, the order has to stay: first the copy, then the ledger, then the message off the
 queue. The other way round, a crash in between loses a copy, and the ledger says that all is well.
@@ -253,8 +253,8 @@ this has been on a real account yet.
   `sudo /usr/local/bin/kubectl -n feedlag delete pod -l program=worker` makes them start again and
   spread.
 - 2 GB is the least k3s asks for on its main machine, and that is all a `t4g.small` has. So that
-  machine gets 2 GB of swap as well. Only k3s can use it, Kubernetes keeps our programs in memory. The
-  C++ scheduler with every npm package in memory does not fit next to all this.
+  machine gets 2 GB of swap as well. Only k3s can use it, Kubernetes keeps feedlag's programs in
+  memory. The C++ scheduler with every npm package in memory does not fit next to all this.
 - The files in `k8s/`, `monitor/` and `release/roll.py` go to the main machine once, when it is new.
   To bring newer ones, replace it. A new main machine starts with the `image` in your settings, so
   first write the version there that is running now. Otherwise everything goes back to the first

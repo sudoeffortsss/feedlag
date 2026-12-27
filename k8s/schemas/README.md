@@ -3,7 +3,7 @@
 Ten files out of the folder `v1.37.4-standalone-strict` of
 [yannh/kubernetes-json-schema](https://github.com/yannh/kubernetes-json-schema), unchanged. That
 project makes them from the description that Kubernetes gives of itself. `k8s/test_k8s.py` compares
-ours with them, with the help of kubeconform.
+feedlag's own files with them, with the help of kubeconform.
 
 They are here because kubeconform would fetch them again on every new machine, and now and then the
 server turns GitHub's own machines away.

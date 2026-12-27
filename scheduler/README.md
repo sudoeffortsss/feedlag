@@ -4,9 +4,10 @@ npm says "left-pad has changed" seconds or minutes before the details can be fet
 update has to be asked about again later. This program remembers what to ask about and when, and
 hands each job to a worker at the right moment. If that worker goes quiet, someone else gets the job.
 
-An example. At 15:30:01 we hear about left-pad and plan to ask at 15:30:21. At that moment worker A
-gets the job, and its machine loses power. Ten seconds after A's last sign of life the job goes to
-worker B. If A was only frozen and now says "done", nobody listens: its ticket is an old one.
+An example. At 15:30:01 feedlag hears about left-pad and plans to ask at 15:30:21. At that moment
+worker A gets the job, and its machine loses power. Ten seconds after A's last sign of life the job
+goes to worker B. If A was only frozen and now says "done", nobody listens: its ticket is an old
+one.
 
 It is about 1,200 lines of C++ and talks gRPC. The pipeline uses it through
 [`adapters/scheduler.py`](../src/feedlag/adapters/scheduler.py), which does everything the SQS queue
@@ -160,6 +161,6 @@ everything, only a real power cut could show.
 - No login and no encryption. It belongs on a private network.
 - No priorities. The job that has been due the longest goes first.
 
-For a real service I would still pick SQS. It runs on many machines and I would not have to look
+For a real service SQS is still the better choice. It runs on many machines and nobody has to look
 after it. What SQS cannot do is keep one limit for all workers together, stop all of them at once,
 and say exactly who has which job. That is why this exists.

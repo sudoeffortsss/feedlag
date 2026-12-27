@@ -40,5 +40,5 @@ that is told to stop can finish what it has, every program gets five minutes to 
 runs as root. `put.sh` is tested with a stand-in for `kubectl`.
 
 Kubernetes 1.37.4 itself has taken all of these files, started the pods and rolled versions out and
-back. That was with [kwok](https://kwok.sigs.k8s.io), where the control plane is real and the machines
-are not. So the files are right, and no program of ours has run on a cluster yet.
+back. That was with [kwok](https://kwok.sigs.k8s.io), where the control plane is real and the
+machines are not. So the files are right, and none of feedlag's programs has run on a cluster yet.

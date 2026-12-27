@@ -8,8 +8,8 @@ sqlite3 -readonly -box analysis/night.sqlite < analysis/6_one_after_the_other.sq
 
 | Table | Rows | One row is |
 |---|---|---|
-| `updates` | 20,418 | one time npm said that a package had changed: when we heard it, and when we had it |
-| `snapshots` | 19,546 | what a package looked like when we fetched it: how many versions, whose it was |
+| `updates` | 20,418 | one time npm said that a package had changed: when that was heard, and when it was recorded |
+| `snapshots` | 19,546 | what a package looked like when it was fetched: how many versions, whose it was |
 | `versions` | 30,285 | a version that came out that night or was removed, or the last one from before |
 
 Times are seconds since 1970. Packages, versions and people are only numbers here. The point is what
