@@ -11,30 +11,50 @@ never writes down an older copy.
 
 ![The status page: none lost, how many are not finished yet, and two graphs](docs/status-page.png)
 
-The status page at 07:16 that morning. The night below was two runs, and this is the second one, a
-little later.
+The status page at 00:37, when the day below was over. The gaps are the two times the laptop was
+asleep. The day was two runs, and this is the second one. One point on the graphs stands for eight
+minutes.
 
-## One night on the real feed
+## One day on the real feed
 
-December 26, 2026, on a laptop, with at most two requests to npm a second.
+December 26, 2026, on a laptop, with at most two requests to npm a second, and from six in the
+morning on at most three.
 
-| | From 00:19 to 05:37, New York time |
+| | From 00:19 to 00:21 the next night, New York time |
 |---|---|
-| Updates heard | 20,418, of 12,979 packages |
+| Updates heard | 92,134, of 40,140 packages |
 | Lost, compared with npm afterwards | **0** |
-| Recorded | 20,336 |
-| Taken down | 71 |
+| Recorded | 91,748 |
+| Taken down | 360 |
 | Replaced by a newer update before we had asked, and that one is recorded | 11 |
-| Kept copies of the 20,407 recorded or taken down, each one opened afterwards | all there |
-| Asked about more than once, because the first answer was no use | 31 |
-| From hearing of an update to having it | half of them in 26 s, 99% in 90 s, the slowest 215 s |
-| The same for a new package, which we leave alone for 400 s | half of them in 402 s, the slowest 496 s |
+| Set aside for a person, because npm still had the older copy after sixteen questions | 15 |
+| Kept copies of the 92,108 recorded or taken down, each one opened afterwards | all there |
+| Asked about more than once, because the first answer was no use | 949 |
+| Minutes in which nothing was running | 193 |
+| From hearing of an update to having it | half of them in 25 s, 99% in 34 minutes, the slowest 172 minutes |
+| The same for a new package, which we leave alone for 400 s | half of them in 401 s, the slowest 164 minutes |
 
-In the busiest minute 217 updates came in, and with two requests a second they had to stand in line.
+For nearly all of the 193 minutes the laptop was asleep, because its lid was closed: from 12:55 to
+14:02 and from 14:55 to 17:04, but for a few moments. npm keeps every line, so what came out
+meanwhile is here too. It was only heard later, when the laptop woke up, and then up to 5,892
+updates came in within one minute. With three requests a second they had to stand in line, the last
+of them until 18:03. That is where the long waits come from. Of the packages that existed, every
+update that took more than ten minutes was held up like that. Of those that were not, 99% were there
+in 106 s, and the slowest took 284 s.
 
-At two we stopped it and went on with a newer version. For 2 min 51 s nobody listened. The new one
-began at the old place, so what happened in between is here too. The 871 updates heard around that
-time had to wait longer than the table says, one of them for 16 minutes.
+At two in the morning we stopped it and went on with a newer version. For 2 min 51 s nobody
+listened. The new one began at the old place, so what happened in between is here too. The 871
+updates heard around that time are not in the two lines about waiting. One of them took 16 minutes.
+At six it was started again, to ask three times a second.
+
+The fifteen that were set aside came in four batches, ten of them within six minutes. npm had
+announced them, and after sixteen questions, which take fifty minutes, it still handed out the older
+copies. There we stop asking. Such an update is not lost, the ledger says which one it is and why.
+But it is not recorded either, and a person has to put it back. When the day was over, npm still had
+none of the new copies.
+
+The first hours of that day, from 00:19 to 05:37, we went through package by package. There were
+12,979 of them. Below, "that night" means these hours.
 
 ## What it saw that night
 
@@ -133,16 +153,21 @@ rules corrected, the 4,397 versions of the first run give 1 new publisher where 
 npm's own documents, and all 20 are as it says. That is a fact and not a verdict: people do hand
 packages over.
 
+In the rest of the day it named 112 more. We looked those up too, and two of them are wrong: the
+"somebody new" is whoever began the package. We leave `0.0.0-stage` out, and with it who put it
+there. So when that person later publishes a version by hand, it looks like a stranger's. That is
+not corrected here yet.
+
 ## What it does not do
 
 - npm's feed shows only the last change of each package. If one changes twice before we have looked,
-  nobody sees the revision in between. We look every 15 seconds, and still 173 revisions went by
-  that way that night, next to 20,418 that we heard. What they changed is in the next one, unless
-  that took it back. A line that npm writes down late is seen when we look back, within five
-  minutes. "None is missing" means every update the feed has shown us.
+  nobody sees the revision in between. We look every 15 seconds, and still 4,147 revisions went by
+  that way that day, most of them while the laptop was asleep, next to 92,134 updates that we heard.
+  What they changed is in the next one, unless that took it back. A line that npm writes down late
+  is seen when we look back, within five minutes. "None is missing" means every update the feed has
+  shown us.
 - A new package takes minutes to appear among npm's documents, so we ask after 400 seconds. By then
-  2 of the 1,050 new ones of that night had been taken down again. What was in them is not known
-  here.
+  84 of the 4,349 new ones of that day had been taken down again. What was in them is not known here.
 - Who published a version, and who owns a package, is stored as a mark made with a secret key and not
   as a name. The name of a package is kept as it is, and in `@ann/tool` the first half can be a
   person's account.
@@ -164,8 +189,9 @@ packages over.
   average.
 - Catching up takes long. The feed names a package only once, so after a missed day 52,000 packages
   wait to be fetched. Meanwhile new updates keep coming, 1.5 a second on average. That makes two days
-  of catching up for one day missed. We have worked that out and not tried it.
-- `feedlag local` never throws anything away. That night its folder grew by 43 MB an hour.
+  of catching up for one day missed. We have worked that out and not tried it. What we have seen:
+  after the two hours in which the laptop was asleep, and with three requests a second, it took one.
+- `feedlag local` never throws anything away. That day its folder grew by 25 MB an hour.
 - It has run on a laptop, not on AWS yet. The files for it are here and have been tried against a
   stand-in.
 
@@ -193,7 +219,7 @@ feed has shown it is accounted for.
 | [`src/feedlag/adapters`](src/feedlag/adapters) | SQS, DynamoDB, S3 and MongoDB, and the same things in one folder or in memory. All of them pass the same tests |
 | [`scheduler`](scheduler/) | Our own queue in C++, in place of SQS |
 | [`drills`](drills/) | Breaking it on purpose, and counting |
-| [`analysis`](analysis/) | The night above as three small tables, and six questions to them in SQL |
+| [`analysis`](analysis/) | That night as three small tables, and six questions to them in SQL |
 | [`tools`](tools/) | Recording real traffic and playing it back. `tools.first_answer` counts how often npm's first answer is the wrong one |
 | [`monitor/alarms.yml`](monitor/alarms.yml) | When somebody should look |
 | [`release`](release/) | How a new version goes out, and comes back by itself |

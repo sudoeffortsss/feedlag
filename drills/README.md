@@ -101,8 +101,8 @@ Three ways of looking, and none of them trusts the others:
 
 And one more question: for each update that is called done, was a copy of its record kept? Nothing in
 the pipeline needs those copies, so nothing in it would miss them. The first run in the table was asked,
-and not one was missing. The others are older than this question. In the night on the real npm it was
-asked afterwards: 20,407 updates were done, and every copy was there.
+and not one was missing. The others are older than this question. In the day on the real npm it was
+asked afterwards: 92,108 updates were done, and every copy was there.
 
 A check that cannot fail proves nothing. So there is a control group: `--careless` uses a worker that
 takes each message off the queue before the work is done, which is the usual mistake. The same 20
