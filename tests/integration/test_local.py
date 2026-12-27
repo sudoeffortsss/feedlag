@@ -18,10 +18,10 @@ from .conftest import MONGOD
 PATIENCE = 120.0  # seconds; nothing here takes three, but a machine can have other things to do
 
 
-def wait_until(true: Callable[[], object], seconds: float = PATIENCE) -> None:
-    until = time.time() + seconds
+def wait_until(true: Callable[[], object], seen: Callable[[], object] = str) -> None:
+    until = time.time() + PATIENCE
     while not true():
-        assert time.time() < until, "it did not happen in time"
+        assert time.time() < until, f"it did not happen in time {seen()}"
         time.sleep(0.05)
 
 
@@ -33,7 +33,8 @@ def as_if_typed_by_a_person() -> None:
 
 def processes(home: Path) -> dict[int, str]:
     """Those that belong to this folder: the database by its command line, ours by their starter."""
-    listed = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True)
+    ask = ["ps", "-axwwo", "pid=,ppid=,command="]
+    listed = subprocess.run(ask, capture_output=True, text=True, check=True)
     rows = [line.split(None, 2) for line in listed.stdout.splitlines()]
     top = {int(pid) for pid, _, command in rows if f"local --home {home}" in command}
     return {
@@ -48,6 +49,7 @@ def start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[], subpr
     if not Path(MONGOD).exists():
         pytest.skip("no mongod on this machine")
     monkeypatch.setenv("MONGOD", MONGOD)
+    monkeypatch.setenv("COLUMNS", "80")  # on Linux, ps cuts off what is wider, unless told not to
     for name in ("FEEDLAG_NPM_FEED", "FEEDLAG_NPM_DOCUMENTS"):
         monkeypatch.setenv(name, "http://127.0.0.1:1")
 
@@ -60,7 +62,7 @@ def start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[], subpr
                 command, stdout=said, stderr=said, preexec_fn=as_if_typed_by_a_person
             )
         wait_until((tmp_path / "env").exists)
-        wait_until(lambda: len(processes(tmp_path)) == 6)
+        wait_until(lambda: len(processes(tmp_path)) == 6, seen=lambda: processes(tmp_path))
         return started
 
     return go

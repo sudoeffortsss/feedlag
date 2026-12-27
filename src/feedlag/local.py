@@ -241,7 +241,7 @@ def _stop_leftover(data: Path) -> None:
     pid = lock.read_text().strip() if lock.exists() else ""
     if not pid.isdigit():
         return
-    asked = ["ps", "-o", "command=", "-p", pid]
+    asked = ["ps", "-wwo", "command=", "-p", pid]  # -ww: all of it, however narrow the terminal
     if str(data) not in subprocess.run(asked, capture_output=True, text=True).stdout:
         return
     os.kill(int(pid), signal.SIGTERM)
