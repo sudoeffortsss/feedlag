@@ -204,3 +204,10 @@ configuration. Generated files, recordings and the ten schemas from Kubernetes a
 
 `make env` and `make ci` run every check but two: `make cluster` needs kwok and kubectl, and
 `make image` needs Docker. GitHub runs those as well.
+
+## License
+
+Copyright 2026 Cheng (Allen) Cai. All rights reserved. You may read this code and run it on your own computer. You may not use, copy, change, or redistribute it, or present it as your own work. See [LICENSE](LICENSE).
+
+The ten files in [`k8s/schemas`](k8s/schemas/) come from Kubernetes and stay under the Apache
+License 2.0.
